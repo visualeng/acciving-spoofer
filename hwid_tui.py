@@ -158,23 +158,25 @@ PRESETS = {
 
 # This is the launch menu: presets 1-5 + all functions right on it.
 MENU_ITEMS = [
-    ("1", "EAC ban", "all user-mode ids"),
-    ("2", "Steam", "machine id, mac, vol"),
-    ("3", "HWID", "mac, disk, pci, edid"),
-    ("4", "Privacy", "registry ids only"),
+    ("1", "EAC ban", "user-mode ids"),
+    ("2", "Steam", "machine id, mac"),
+    ("3", "HWID", "disk pci edid"),
+    ("4", "Privacy", "registry ids"),
     ("5", "Custom", "pick components"),
     ("6", "Verify", "HWID report"),
-    ("7", "History", "ghost history / diff"),
-    ("8", "Devices", "DNA, anomalies, info"),
-    ("9", "Tools", "cleaner, fx, panic"),
-    ("10", "Profiles", "identity profiles"),
+    ("7", "History", "ghost history"),
+    ("8", "Devices", "DNA, anomalies"),
+    ("9", "Tools", "cleaner, fx"),
+    ("10", "Profiles", "identity ids"),
     ("11", "Health", "integrity 0-100"),
     ("12", "Card", "HWID passport"),
     ("13", "SysInfo", "PC summary"),
-    ("14", "Processes", "anti-cheat / games"),
+    ("14", "Processes", "anti-cheat/games"),
     ("15", "Network", "adapters & IP"),
-    ("16", "Baseline", "pin trusted snap"),
+    ("16", "Baseline", "pin snapshot"),
     ("17", "CheckBase", "diff vs baseline"),
+    ("18", "ALL-IN", "spoof everything"),
+    ("19", "Kernel", "smbios + disks"),
     ("0", "Exit", "close the tool"),
 ]
 
@@ -182,7 +184,17 @@ MENU_FUNCS = {
     "6": "verify", "7": "history", "8": "devices", "9": "tools", "10": "profiles",
     "11": "health", "12": "card", "13": "sysinfo", "14": "processes",
     "15": "network", "16": "baseline", "17": "checkbase",
+    "18": "allin", "19": "kernel",
 }
+
+KERNEL_ACTIONS = [
+    ("1", "Status", "driver + service"),
+    ("2", "Install", "load kernel pack"),
+    ("3", "Uninstall", "remove driver"),
+    ("4", "TestSign", "testsigning on"),
+    ("5", "Verify", "raw SMBIOS, disk"),
+    ("0", "Back", "return"),
+]
 
 PRESET_BY_NUM = {"1": "eac", "2": "steam", "3": "hwid", "4": "privacy", "5": "custom"}
 
@@ -201,11 +213,11 @@ MAIN_ACTIONS = [
     ("2", "Restore", "rollback backup"),
     ("3", "Verify", "HWID report"),
     ("4", "Dry run", "preview only"),
-    ("5", "History", "ghost history/diff"),
+    ("5", "History", "ghost history"),
     ("6", "Devices", "DNA / genealogy"),
-    ("7", "Tools", "tools, cleaner, fx"),
-    ("8", "Profiles", "identity profiles"),
-    ("9", "Menu", "back to main menu"),
+    ("7", "Tools", "tools & cleaner"),
+    ("8", "Profiles", "identities"),
+    ("9", "Menu", "back to menu"),
     ("0", "Exit", "close tool"),
 ]
 
@@ -213,8 +225,8 @@ HISTORY_ACTIONS = [
     ("1", "Snapshot", "capture config"),
     ("2", "Timeline", "ghost history"),
     ("3", "Compare", "diff snapshots"),
-    ("4", "Export", "diff -> HTML/JSON"),
-    ("5", "Devices", "appear / disappear"),
+    ("4", "Export", "HTML/JSON export"),
+    ("5", "Devices", "appear/disappear"),
     ("6", "Anomalies", "anomaly scan"),
     ("7", "Card", "HWID passport"),
     ("8", "Baseline", "pin trusted snap"),
@@ -223,13 +235,13 @@ HISTORY_ACTIONS = [
 ]
 
 DEVICES_ACTIONS = [
-    ("1", "DNA map", "interactive hw map"),
+    ("1", "DNA map", "interactive map"),
     ("2", "Genealogy", "origin & drivers"),
-    ("3", "Anomalies", "inconsistency scan"),
+    ("3", "Anomalies", "inconsistency"),
     ("4", "Health", "integrity 0-100"),
     ("5", "ExportDNA", "DNA map -> HTML"),
     ("6", "SysInfo", "PC summary"),
-    ("7", "Processes", "anti-cheat / games"),
+    ("7", "Processes", "anti-cheat, games"),
     ("8", "Network", "adapters & IP"),
     ("9", "Autostart", "startup audit"),
     ("10", "Dossier", "full HTML report"),
@@ -239,29 +251,29 @@ DEVICES_ACTIONS = [
 TOOLS_ACTIONS = [
     ("1", "Verify", "HWID report"),
     ("2", "Dossier", "full HTML report"),
-    ("3", "Cleaner", "prefetch/temp/steam"),
+    ("3", "Cleaner", "prefetch/temp"),
     ("4", "DeepSweep", "MRU/recycle/USN"),
-    ("5", "RestorePt", "system restore point"),
+    ("5", "RestorePt", "restore point"),
     ("6", "ExportBak", "backup -> file"),
     ("7", "ImportBak", "backup <- file"),
-    ("8", "Persist", "auto-reapply task"),
-    ("9", "Storage", "SCSI + volume GUID"),
-    ("10", "RestoreSt", "undo storage extras"),
-    ("11", "Update", "check GitHub release"),
+    ("8", "Persist", "auto-reapply"),
+    ("9", "Storage", "SCSI + vol GUID"),
+    ("10", "RestoreSt", "undo storage"),
+    ("11", "Update", "check updates"),
     ("12", "Card", "HWID passport"),
     ("13", "Matrix", "matrix rain fx"),
-    ("14", "Anim", "toggle animations"),
+    ("14", "Anim", "toggle anim"),
     ("15", "Theme", "cycle UI theme"),
     ("16", "Adapters", "toggle restart"),
-    ("17", "PANIC", "full rollback + wipe"),
+    ("17", "PANIC", "full rollback"),
     ("0", "Back", "return"),
 ]
 
 PROFILE_ACTIONS = [
-    ("1", "Save", "save current identity"),
+    ("1", "Save", "save identity"),
     ("2", "Apply", "apply profile"),
     ("3", "List", "show profiles"),
-    ("4", "NewID", "new codename identity"),
+    ("4", "NewID", "new codename id"),
     ("5", "Delete", "delete profile"),
     ("0", "Back", "return"),
 ]
@@ -279,38 +291,10 @@ def box(title, rows, color="cyan"):
     return out
 
 
-def _compact_art():
-    if acciving_logo is None:
-        return None, 0
-    try:
-        return acciving_logo.compact_lines(color=COLORS_ON), acciving_logo.COMPACT_W
-    except Exception:
-        return None, 0
-
-
-def _info_lines(state, menu_screen=False):
-    rows = [""] * 13
+def _brand():
     if COLORS_ON:
-        title = gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v5.0", "cyan")
-    else:
-        title = "ACCIVING SPOOFER  v5.0"
-    rows[1] = title
-    rows[2] = paint("by visualeng", "dim")
-    rows[3] = paint("github.com/visualeng/acciving-spoofer", "dim")
-    if menu_screen:
-        rows[5] = paint("what are we spoofing?", "cyan", True)
-    else:
-        rows[5] = paint("target: ", "dim") + paint(PRESETS[state["target"]]["label"], "cyan", True)
-    rows[6] = paint("windows 10 / 11  ·  ring 3", "dim")
-    return rows
-
-
-def _header(state, menu_screen=False):
-    info = _info_lines(state, menu_screen)
-    art, aw = _compact_art()
-    if art and len(art) == len(info):
-        return ["  " + pad(art[i], aw) + "   " + info[i] for i in range(len(info))]
-    return ["  " + row for row in info if row]
+        return gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v6.0", "cyan")
+    return "ACCIVING SPOOFER  v6.0"
 
 
 def _format_backup_time(backup):
@@ -323,42 +307,28 @@ def _format_backup_time(backup):
         return str(stamp)
 
 
-def _status_bar(state):
-    sep = paint("  │  ", "dim")
-    if hw.is_admin():
-        admin = paint("● ", "green") + paint("admin ", "dim") + paint("yes", "green")
-    else:
-        admin = paint("● ", "amber") + paint("admin ", "dim") + paint("no", "amber")
+def _status_line_min(state):
+    admin = paint("admin yes", "green") if hw.is_admin() else paint("admin no", "amber")
     backup = hw.load_backup()
-    if backup:
-        bak = paint("● ", "green") + paint("backup ", "dim") + paint(_format_backup_time(backup), "white")
-    else:
-        bak = paint("● ", "dim") + paint("backup ", "dim") + paint("none", "dim")
-    if state["restart"]:
-        rst = paint("● ", "cyan") + paint("restart ", "dim") + paint("on", "cyan")
-    else:
-        rst = paint("● ", "dim") + paint("restart ", "dim") + paint("off", "dim")
-    return "  " + admin + sep + bak + sep + rst
+    bak = paint("backup " + _format_backup_time(backup), "white") if backup else paint("backup none", "dim")
+    rst = paint("restart on", "cyan") if state["restart"] else paint("restart off", "dim")
+    return admin + paint("  ·  ", "dim") + bak + paint("  ·  ", "dim") + rst
 
 
 def _component_tokens(state, keys):
     tokens = []
     for key, letter, label in keys:
         if state["components"][key]:
-            tokens.append(paint(f"[{letter}]", "cyan", True) + " " + paint(label, "white"))
+            tokens.append(paint(letter, "cyan", True) + " " + paint(label, "white"))
         else:
-            tokens.append(paint(f"[{letter}]", "dim") + " " + paint(label, "dim"))
+            tokens.append(paint(letter, "dim") + " " + paint(label, "dim"))
     return tokens
 
 
 def _component_rows(state):
-    row1 = "  " + "     ".join(_component_tokens(state, COMPONENT_KEYS[:4]))
-    row2 = "  " + "     ".join(_component_tokens(state, COMPONENT_KEYS[4:]))
-    row3 = (
-        "  " + paint("soon: ", "dim")
-        + paint("[B] SMBIOS   [U] GPU UUID   [T] TPM", "dim")
-        + paint("   kernel pack", "dim")
-    )
+    row1 = "  " + "   ".join(_component_tokens(state, COMPONENT_KEYS[:4]))
+    row2 = "  " + "   ".join(_component_tokens(state, COMPONENT_KEYS[4:]))
+    row3 = paint("  kernel pack: ", "dim") + paint("19 Kernel", "cyan") + paint(" · smbios + disk", "dim")
     return [row1, row2, row3]
 
 
@@ -371,9 +341,8 @@ def _menu_rows(items):
     cells = []
     for num, label, desc in items:
         cell = pad(
-            " " + paint(num.rjust(2), "cyan", True) + "  "
-            + paint(label[:10].ljust(10), "white") + paint(desc[:20], "dim"),
-            35,
+            paint(num.rjust(2), "cyan") + paint("  " + label[:9].ljust(9) + " ", "white") + paint(desc[:16], "dim"),
+            30,
         )
         cells.append(cell)
     rows = []
@@ -382,27 +351,59 @@ def _menu_rows(items):
     return rows
 
 
-def _render_menu(state, title, items, hint, menu_screen=False, two_col=True):
+def _side_capable():
+    term = shutil.get_terminal_size((120, 30))
+    return COLORS_ON and term.columns >= 114 and term.lines >= 25
+
+
+def _render_panel(state, right, hint):
     _clear()
-    lines = _header(state, menu_screen=menu_screen)
-    lines.append("  " + paint("─" * W, "dim"))
-    lines.append(_status_bar(state))
-    rows = _menu_rows(items) if two_col else [
-        " " + paint(num.rjust(2), "cyan", True) + "  " + paint(label[:10].ljust(10), "white") + paint(desc[:20], "dim")
-        for num, label, desc in items
-    ]
-    lines.extend(box(title, rows, "cyan"))
-    lines.append("  " + paint(hint, "dim"))
-    sys.stdout.write("\n".join(lines) + "\n")
+    out = []
+    if _side_capable() and acciving_logo is not None and hasattr(acciving_logo, "big_lines"):
+        logo = acciving_logo.big_lines(color=True)
+        lw = acciving_logo.BIG_W
+        total = max(len(logo), len(right))
+        for i in range(total):
+            left = ("  " + pad(logo[i], lw)) if i < len(logo) else (" " * (2 + lw))
+            r = right[i] if i < len(right) else ""
+            out.append(left + "   " + r)
+    else:
+        out.append("  " + _brand())
+        out.append("  " + _status_line_min(state))
+        out.append("")
+        if acciving_logo is not None:
+            try:
+                for l in acciving_logo.compact_lines(color=COLORS_ON):
+                    out.append("  " + l)
+                out.append("")
+            except Exception:
+                pass
+        for r in right[2:]:
+            out.append(("  " + r) if r else "")
+    out.append("")
+    out.append("  " + paint(hint, "dim"))
+    sys.stdout.write("\n".join(out) + "\n")
     sys.stdout.flush()
+
+
+def _render_menu(state, title, items, hint, menu_screen=False, two_col=True):
+    right = [_brand(), _status_line_min(state), "", paint(title.upper(), "cyan", True), ""] + _menu_rows(items)
+    _render_panel(state, right, hint)
+
+
+def _render_main(state, hint):
+    right = (
+        [_brand(), _status_line_min(state), "", paint("COMPONENTS", "cyan", True)]
+        + _component_rows(state)
+        + ["", paint("ACTIONS", "cyan", True)]
+        + _menu_rows(MAIN_ACTIONS)
+    )
+    _render_panel(state, right, hint)
 
 
 def _render_screen(state, lines, hint="press enter..."):
     _clear()
-    out = _header(state)
-    out.append("  " + paint("─" * W, "dim"))
-    out.append(_status_bar(state))
-    out.append("")
+    out = ["  " + _brand(), "  " + _status_line_min(state), "  " + paint("─" * 64, "dim"), ""]
     for line in lines:
         out.append("  " + colorize(line))
     out.append("")
@@ -466,18 +467,20 @@ def _selected(state):
 
 _GLITCH = "01<>/\\|#%&*"
 
+BOOT_STEPS = [3, 7, 4, 9, 12, 5, 8, 6, 11, 4, 13, 7, 3, 8]  # chaotic deltas, sum = 100
+
 BOOT_STAGES = [
     (0, "инициализация ядра"),
-    (5, "проверка железа"),
-    (15, "чтение SMBIOS и UUID"),
-    (25, "проверка совместимости компонентов"),
+    (3, "проверка железа"),
+    (10, "чтение SMBIOS и UUID"),
+    (23, "проверка совместимости компонентов"),
     (35, "сканирование PCI и USB"),
-    (45, "анализ накопителей и томов"),
-    (55, "проверка сетевых адаптеров"),
+    (40, "анализ накопителей и томов"),
+    (54, "проверка сетевых адаптеров"),
     (65, "проверка драйверов"),
-    (75, "проверка EDID монитора"),
-    (85, "поиск аномалий и несоответствий"),
-    (95, "подготовка интерфейса"),
+    (69, "проверка EDID монитора"),
+    (82, "поиск аномалий и несоответствий"),
+    (92, "подготовка интерфейса"),
     (100, "готово"),
 ]
 
@@ -526,7 +529,9 @@ def boot_animation():
     bar_w = 30
     try:
         sys.stdout.write("\x1b[?25l")
-        for pct in range(5, 101, 5):
+        pct = 0
+        for delta in BOOT_STEPS:
+            pct += delta
             p = pct / 100.0
             reveal = min(1.0, pct / 35.0)
             idx = _boot_stage_index(pct)
@@ -538,13 +543,14 @@ def boot_animation():
             bar = paint("█" * fill, "cyan") + paint("░" * (bar_w - fill), "dim")
             sys.stdout.write(
                 "\n   " + bar + paint(f"  {pct:3d}%", "white")
+                + paint(f" (+{delta}%)", "dim")
                 + paint(f"  {status_text}...", "dim") + "\n\n"
             )
             done = [text for threshold, text in BOOT_STAGES[:idx]]
             for text in done[-4:]:
                 sys.stdout.write("   " + paint("[ok]", "green") + " " + paint(text, "white") + "\n")
             sys.stdout.flush()
-            time.sleep(0.185)
+            time.sleep(0.255)
         time.sleep(0.15)
         sys.stdout.write("\x1b[2J\x1b[3J\x1b[H")
         sys.stdout.flush()
@@ -685,6 +691,106 @@ def action_dry_run(state):
         return lines
     hw.spoof(comps, restart=False, dry_run=True, log=lines.append)
     return lines
+
+
+def command_storm(real_lines):
+    """Крутая визуалка: по экрану летит куча команд, реальные строки лога идут вперемешку."""
+    if not COLORS_ON or os.environ.get("ACCIVING_NO_ANIM"):
+        show_lines(real_lines)
+        return
+    import random
+    size = shutil.get_terminal_size((84, 26))
+    view_rows = max(14, min(size.lines - 3, 34))
+    verbs = ["spoofing", "patching", "rehashing", "rotating", "flushing", "scanning", "rebinding", "obfuscating", "rewriting", "encrypting", "finalizing"]
+    targets = ["MachineGuid", "SMBIOS UUID", "Baseboard SN", "Disk serial", "Volume serial", "MAC address", "GPU PNP ID", "Monitor EDID", "CPU identifier", "SusClientId", "Steam cache", "ARP table", "DNS cache", "SCSI Enum", "TPM handle", "WinUpdate ID", "ProductId", "DHCP lease", "Prefetch", "USN journal"]
+    stream = []
+    for line in real_lines:
+        for _ in range(random.randrange(4, 9)):
+            stream.append(("cmd", f"C:\\Windows\\system32> acciving --{random.choice(verbs)} {random.choice(targets)} .. {random.randrange(0x100, 0xFFFFFF):06X}"))
+        stream.append(("real", line))
+    for _ in range(10):
+        stream.append(("cmd", f"C:\\Windows\\system32> acciving --finalize identity .. {random.randrange(0x100, 0xFFFFFF):06X}"))
+    try:
+        sys.stdout.write("\x1b[?25l")
+        shown = []
+        for i, item in enumerate(stream):
+            shown.append(item)
+            if i % 2 == 1 or i == len(stream) - 1:
+                view = shown[-view_rows:]
+                out = ["  " + paint("ACCIVING // SPOOF EVERYTHING // executing...", "cyan", True), ""]
+                for kind, text in view:
+                    if kind == "cmd":
+                        out.append("  " + paint(text, "sky"))
+                    else:
+                        out.append("  " + colorize(text))
+                while len(out) < view_rows + 2:
+                    out.append("")
+                sys.stdout.write("\x1b[2J\x1b[3J\x1b[H" + "\n".join(out))
+                sys.stdout.flush()
+                time.sleep(0.018)
+        time.sleep(0.45)
+        sys.stdout.write("\x1b[2J\x1b[3J\x1b[H")
+    finally:
+        sys.stdout.write("\x1b[?25h")
+    show_lines(real_lines)
+
+
+def _run_spoof_all(state):
+    import acciving_history as hist
+    import acciving_ops as ops
+    if not hw.is_admin():
+        show_lines(["[!] нужны права администратора — перезапусти exe от имени администратора"])
+        return
+    lines = []
+    try:
+        ac = ops.anticheat_running()
+        if ac:
+            lines.append(f"[!] RUNNING: {', '.join(ac)} — закрой игру/античит перед ALL-IN!")
+    except Exception:
+        pass
+    try:
+        sid = hist.take_snapshot("pre-all")
+        lines.append(f"[i] history: snapshot #{sid} (pre-all)")
+    except Exception as e:
+        lines.append(f"[i] pre-snapshot skipped: {e}")
+    try:
+        if ops._driver_sys_path():
+            lines.append("[i] kernel pack: loading acciving_kernel.sys ...")
+            ops.install_kernel_driver(log=lines.append)
+        else:
+            lines.append("[i] kernel pack: acciving_kernel.sys not bundled")
+    except Exception as e:
+        lines.append(f"[!] kernel pack: {e}")
+    comps = list(hw.COMPONENTS)
+    ok = hw.spoof(comps, restart=True, log=lines.append)
+    if ok:
+        try:
+            ops.save_profile("last", comps, log=lines.append)
+        except Exception as e:
+            lines.append(f"[!] profile save: {e}")
+        try:
+            lines.append("[i] storage extras: SCSI enum + volume GUID (non-boot) ...")
+            ops.spoof_storage_extras(log=lines.append)
+        except Exception as e:
+            lines.append(f"[!] storage extras: {e}")
+        try:
+            lines.extend(ops.network_refresh(log=lines.append))
+        except Exception as e:
+            lines.append(f"[!] network refresh: {e}")
+        try:
+            ops.clean_steam(log=lines.append)
+        except Exception:
+            pass
+        try:
+            sid = hist.take_snapshot("post-all")
+            lines.append(f"[i] history: snapshot #{sid} (post-all)")
+        except Exception as e:
+            lines.append(f"[i] post-snapshot: {e}")
+    cfg = ops.load_config()
+    cfg["components"] = comps
+    cfg["target"] = "all"
+    ops.save_config(cfg)
+    command_storm(lines)
 
 
 # ---------------------------------------------------------------- history screens
@@ -967,7 +1073,7 @@ def main():
 
     if os.name == "nt":
         try:
-            ctypes.windll.kernel32.SetConsoleTitleW("Acciving Spoofer v5.0.0")
+            ctypes.windll.kernel32.SetConsoleTitleW("Acciving Spoofer v6.0.0")
         except Exception:
             pass
 
@@ -1001,8 +1107,8 @@ def main():
         "return_to": "menu",
     }
     screen = "menu"
-    main_hint = "press a number  ·  G M V D P E C toggles  ·  B U T kernel pack (soon)"
-    menu_hint = "press a number  ·  1-5 select target  ·  6-17 tools"
+    main_hint = "press a number  ·  G M V D P E C toggles  ·  B U T info"
+    menu_hint = "press a number  ·  1-5 target  ·  6-19 tools"
 
     allowed_tools = {num for num, _l, _d in TOOLS_ACTIONS if num != "0"}
 
@@ -1018,7 +1124,14 @@ def main():
                 continue
             func = MENU_FUNCS.get(choice)
             if func is None:
-                show_lines(["[!] unknown choice — press 0-17"])
+                show_lines(["[!] unknown choice — press 0-19"])
+                continue
+            if func == "allin":
+                _run_spoof_all(state)
+                continue
+            if func == "kernel":
+                state["return_to"] = "menu"
+                screen = "kernel"
                 continue
             _run_menu_func(func, state)
             if func in ("history", "devices", "tools", "profiles"):
@@ -1027,15 +1140,7 @@ def main():
             continue
 
         if screen == "main":
-            _clear()
-            lines = _header(state)
-            lines.append("  " + paint("─" * W, "dim"))
-            lines.append(_status_bar(state))
-            lines.extend(box("components", _component_rows(state), "cyan"))
-            lines.extend(box("actions", _menu_rows(MAIN_ACTIONS), "cyan"))
-            lines.append("  " + paint(main_hint, "dim"))
-            sys.stdout.write("\n".join(lines) + "\n")
-            sys.stdout.flush()
+            _render_main(state, main_hint)
             choice = _ask()
             if choice in ("0", "q", "exit"):
                 break
@@ -1047,7 +1152,7 @@ def main():
                 state["components"][key] = not state["components"][key]
                 state["custom"] = dict(state["components"])
             elif choice in ("b", "u", "t"):
-                show_lines(["[i] SMBIOS / GPU UUID / TPM live spoof requires a kernel driver or EFI module — not wired yet (kernel pack)."])
+                show_lines(["[i] SMBIOS (B) and disk hardware serials (D) are spoofed by the kernel pack (menu -> 19 Kernel); GPU UUID (U) and TPM EK (T) are not implemented."])
             elif choice == "1":
                 show_lines(action_spoof(state))
             elif choice == "2":
@@ -1066,6 +1171,36 @@ def main():
                 screen = "menu"
             else:
                 show_lines(["[!] unknown choice — press 0-9 or G / M / V / D / P / E / C"])
+            continue
+
+        if screen == "kernel":
+            _render_menu(state, "kernel pack", KERNEL_ACTIONS, "press a number to choose")
+            choice = _ask()
+            if choice in ("0", "q", "b"):
+                screen = state.get("return_to") or "menu"
+            elif choice == "1":
+                import acciving_ops as ops
+                show_lines(ops.kernel_status_lines())
+            elif choice == "2":
+                import acciving_ops as ops
+                lines = []
+                ops.install_kernel_driver(log=lines.append)
+                show_lines(lines)
+            elif choice == "3":
+                import acciving_ops as ops
+                lines = []
+                ops.uninstall_kernel_driver(log=lines.append)
+                show_lines(lines)
+            elif choice == "4":
+                import acciving_ops as ops
+                lines = []
+                ops.enable_test_signing(log=lines.append)
+                show_lines(lines)
+            elif choice == "5":
+                import acciving_ops as ops
+                show_lines(ops.kernel_verify_lines())
+            else:
+                show_lines(["[!] unknown choice"])
             continue
 
         if screen == "history":
