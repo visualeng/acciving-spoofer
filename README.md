@@ -4,9 +4,15 @@ User-mode HWID toolkit для Windows 10/11: меняет идентификат
 
 ## Что умеет
 
-- `GUIDs` — `MachineGuid`, `MachineId`, `HwProfileGuid`, `ProductId`
-- `MAC` — MAC-адреса физических адаптеров (`NetworkAddress` + перезапуск адаптера)
-- `Volume` — серийные номера всех фиксированных томов (`C:`, `D:`, ...)
+| Компонент | Что меняет |
+|-----------|------------|
+| `GUIDs` | `MachineGuid`, `MachineId`, `HwProfileGuid`, `ProductId`, `SusClientId`, `ComputerName` + `Hostname` |
+| `MAC` | MAC-адреса физических адаптеров (`NetworkAddress` + перезапуск адаптера) |
+| `Volume` | Серийные номера всех фиксированных томов (правка загрузочного сектора NTFS / FAT32 / FAT / exFAT) |
+| `Disk` | GPT disk GUID (через `diskpart uniqueid`) и MBR signature не-загрузочных дисков |
+| `PCI/GPU` | `HardwareID` / `CompatibleIDs`: `SUBSYS_XXXXXXXX` + `REV_XX` у GPU, NIC, audio, USB + синхронизация `PnPInstanceId` в `Control\Network` |
+| `Monitor` | EDID в реестре: PNP ID, product code, серийник, дата, `0xFF`-дескриптор, чексуммы (`Enum\DISPLAY` + кэши `GraphicsDrivers`) |
+| `CPU` | `ProcessorNameString`, `Identifier` в `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\N` |
 
 ## Интерфейс (cmd)
 
@@ -22,20 +28,22 @@ py .\hwid_tui.py
 
 Два экрана:
 
-1. **What are we spoofing?** — выбор цели: `EAC ban`, `Steam`, `HWID`, `Privacy`, `Custom`.
-2. **Dashboard** — компоненты (`G` / `M` / `V` переключают вручную, цель становится `Custom`) и действия:
+1. **What are we spoofing?** — выбор цели: `1` EAC ban, `2` Steam, `3` HWID, `4` Privacy, `5` Custom.
+2. **Dashboard** — компоненты переключаются буквами `G M V D P E C` (цель становится `Custom`), и действия:
 
 | # | Action | Что делает |
 |---|--------|------------|
 | 1 | Spoof | применить выбранные компоненты |
 | 2 | Restore | откатить оригиналы из бэкапа |
-| 3 | Status | показать текущие идентификаторы и состояние бэкапа |
+| 3 | Status | показать текущие идентификаторы, диски, монитор, CPU, бэкап |
 | 4 | Dry run | показать, что было бы изменено, без записи |
 | 5 | Adapters | переключатель перезапуска сетевых адаптеров после спуфа |
 | 6 | Target | вернуться к выбору цели |
 | 0 | Exit | выход |
 
-Логотип в шапке — ANSI-арт из `logo` (файл `acciving_logo.py`), собирается из картинки-логотипа.
+Пункты `B` (SMBIOS), `U` (GPU UUID), `T` (TPM) в меню помечены `soon` — это kernel pack, см. ниже.
+
+Логотип в шапке — ANSI-арт из `acciving_logo.py`.
 
 ## CLI
 
@@ -47,20 +55,22 @@ py .\hwid_spoofer.py --dry-run              # предпросмотр без з
 py .\hwid_spoofer.py --no-restart           # не перезапускать адаптеры
 ```
 
+Доступные компоненты: `guids, mac, volume, disk, pci, monitor, cpu`.
 Требуются права администратора (кроме `--dry-run` и просмотра статуса).
 
-Бэкап оригиналов: `C:\ProgramData\hwid_spoofer_backup.json`. После сохранения файлу выставляется ACL только для `SYSTEM` и `Administrators`. После полного `--restore` бэкап удаляется.
+Бэкап оригиналов: `C:\ProgramData\hwid_spoofer_backup.json`. После сохранения файлу выставляется ACL только для `SYSTEM` и `Administrators`. После полного `--restore` бэкап удаляется. Старый бэкап от v2 автоматически дополняется новыми разделами при первом запуске v3.
 
-## Чего пока не умеет (kernel pack — план v2.1)
+Часть изменений вступает в силу после перезапуска `winmgmt`/системы: `ComputerName`, `Disk`, `EDID`, `PCI`. `CPU`-строки живут в вольной ветке `HARDWARE` и сбрасываются после перезагрузки — запусти Spoof ещё раз после ребута.
 
-Это уровень драйвера / EFI, в юзерспейсе не достать:
+## Что остаётся kernel pack (в user-mode недоступно)
 
-- SMBIOS: UUID системы, серийники BIOS / платы / памяти, OEM strings
-- серийники дисков (NVMe / SSD / HDD), disk signature, GPT disk GUID
-- GPU UUID / PNPDeviceID, монитор (EDID)
-- TPM EK / endorsement key
+Живой spoof этих идентификаторов требует драйвера ядра или EFI-модуля, поэтому в v3 они не реализованы:
 
-В интерфейсе эти пункты помечены `soon` (`B` / `D` / `U` / `T`).
+- SMBIOS: UUID системы, серийники BIOS / платы / памяти, OEM strings (WMI и `GetSystemFirmwareTable` читают таблицу из ядра/прошивки)
+- GPU UUID адаптера (D3DKMT) и TPM EK / endorsement key
+- Серийники дисков на уровне железа (NVMe / SSD / HDD) и номер физического диска `\\.\PhysicalDriveN`
+
+В интерфейсе они помечены `soon` (`B` / `U` / `T`).
 
 ## Сборка
 
