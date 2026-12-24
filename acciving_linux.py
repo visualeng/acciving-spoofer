@@ -11,13 +11,12 @@ User-mode spoof:
 """
 
 import base64
-import hashlib
 import html
 import json
 import os
-import random
 import re
-import secrets
+import zlib
+import acciving_rng as secrets
 import shutil
 import socket
 import sqlite3
@@ -26,7 +25,7 @@ import sys
 import uuid
 from datetime import datetime
 
-VERSION = "7.1.0"
+VERSION = "7.1.1"
 
 DMI_DIR = "/sys/class/dmi/id"
 DMI_FIELDS = [
@@ -335,7 +334,7 @@ def _collect_monitors():
         serial = int.from_bytes(blob[12:16], "little") if len(blob) >= 16 else 0
         prod = int.from_bytes(blob[10:12], "little") if len(blob) >= 12 else 0
         out.append({"connector": name, "serial": f"{serial:08X}", "product": f"{prod:04X}",
-                    "sha": hashlib.sha1(blob).hexdigest()[:12]})
+                    "sha": f"{zlib.crc32(blob):08X}"})
     return out
 
 
