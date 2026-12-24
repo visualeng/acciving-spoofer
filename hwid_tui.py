@@ -87,31 +87,45 @@ def pad(text, width):
     return text + " " * max(0, width - vlen(text))
 
 
+_ALL = {
+    "guids": True, "mac": True, "volume": True, "disk": True,
+    "pci": True, "monitor": True, "cpu": True,
+}
+
 PRESETS = {
     "eac": {
         "label": "EAC ban",
-        "desc": "full reset of hardware-linked identifiers (kernel pack soon)",
-        "components": {"guids": True, "mac": True, "volume": True},
+        "desc": "all user-mode ids: guids, mac, volume, disk, pci, edid, cpu",
+        "components": dict(_ALL),
     },
     "steam": {
         "label": "Steam",
-        "desc": "machine id · MAC · volume serials · machine auth",
-        "components": {"guids": True, "mac": True, "volume": True},
+        "desc": "machine id · MAC · volume · disk · CPU",
+        "components": {
+            "guids": True, "mac": True, "volume": True, "disk": True,
+            "pci": False, "monitor": False, "cpu": True,
+        },
     },
     "hwid": {
         "label": "HWID",
-        "desc": "MAC · disk and volume numbers · GUIDs",
-        "components": {"guids": True, "mac": True, "volume": True},
+        "desc": "MAC · volumes · disk GUID · PCI · EDID · CPU",
+        "components": {
+            "guids": False, "mac": True, "volume": True, "disk": True,
+            "pci": True, "monitor": True, "cpu": True,
+        },
     },
     "privacy": {
         "label": "Privacy",
-        "desc": "registry ids only — no network or disk changes",
-        "components": {"guids": True, "mac": False, "volume": False},
+        "desc": "windows registry ids only",
+        "components": {
+            "guids": True, "mac": False, "volume": False, "disk": False,
+            "pci": False, "monitor": False, "cpu": False,
+        },
     },
     "custom": {
         "label": "Custom",
         "desc": "pick components manually on the next screen",
-        "components": {"guids": True, "mac": True, "volume": True},
+        "components": dict(_ALL),
     },
 }
 
@@ -127,6 +141,10 @@ COMPONENT_KEYS = [
     ("guids", "G", "GUIDs"),
     ("mac", "M", "MAC"),
     ("volume", "V", "Volume"),
+    ("disk", "D", "Disk"),
+    ("pci", "P", "PCI/GPU"),
+    ("monitor", "E", "Monitor"),
+    ("cpu", "C", "CPU"),
 ]
 
 ACTIONS = [
@@ -153,9 +171,9 @@ def box(title, rows, color="cyan"):
 def _info_lines(state, target_screen=False):
     rows = [""] * 18
     if COLORS_ON:
-        title = gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v2.0", "cyan")
+        title = gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v3.0", "cyan")
     else:
-        title = "ACCIVING SPOOFER  v2.0"
+        title = "ACCIVING SPOOFER  v3.0"
     rows[2] = title
     rows[3] = paint("by visualeng", "dim")
     rows[4] = paint("github.com/visualeng/acciving-spoofer", "dim")
@@ -210,14 +228,25 @@ def _status_bar(state):
     return "  " + admin + sep + bak + sep + rst
 
 
-def _components_row(state):
+def _component_tokens(state, keys):
     tokens = []
-    for key, letter, label in COMPONENT_KEYS:
+    for key, letter, label in keys:
         if state["components"][key]:
             tokens.append(paint(f"[{letter}]", "cyan", True) + " " + paint(label, "white"))
         else:
             tokens.append(paint(f"[{letter}]", "dim") + " " + paint(label, "dim"))
-    return "  " + "     ".join(tokens)
+    return tokens
+
+
+def _component_rows(state):
+    row1 = "  " + "     ".join(_component_tokens(state, COMPONENT_KEYS[:4]))
+    row2 = "  " + "     ".join(_component_tokens(state, COMPONENT_KEYS[4:]))
+    row3 = (
+        "  " + paint("soon: ", "dim")
+        + paint("[B] SMBIOS   [U] GPU UUID   [T] TPM", "dim")
+        + paint("   kernel pack", "dim")
+    )
+    return [row1, row2, row3]
 
 
 def render_target(state):
@@ -249,13 +278,7 @@ def render_dashboard(state):
     lines.append("  " + paint("─" * W, "dim"))
     lines.append(_status_bar(state))
     lines.append("")
-    comp_rows = [
-        _components_row(state),
-        "  " + paint("soon:", "dim") + " "
-        + paint("[B] SMBIOS   [D] Disk   [U] GPU   [T] TPM", "dim")
-        + paint("   kernel pack", "dim"),
-    ]
-    lines.extend(box("components", comp_rows, "cyan"))
+    lines.extend(box("components", _component_rows(state), "cyan"))
     lines.append("")
     rows = []
     for num, label, desc in ACTIONS:
@@ -266,8 +289,8 @@ def render_dashboard(state):
     lines.append("")
     lines.append(
         "  " + paint("press a number", "dim") + paint("  ·  ", "dim")
-        + paint("G M V", "cyan") + paint(" switches components", "dim") + paint("  ·  ", "dim")
-        + paint("B D U T", "dim") + paint(" kernel pack (soon)", "dim")
+        + paint("G M V D P E C", "cyan") + paint(" toggles", "dim") + paint("  ·  ", "dim")
+        + paint("B U T", "dim") + paint(" kernel pack (soon)", "dim")
     )
     sys.stdout.write("\n".join(lines) + "\n")
     sys.stdout.flush()
@@ -305,7 +328,7 @@ def run_action(choice, state):
     comps = _selected(state)
     lines = []
     if choice in ("1", "2", "4") and not comps:
-        lines.append("[!] no components selected — toggle G / M / V")
+        lines.append("[!] no components selected — toggle G / M / V / D / P / E / C")
     elif choice == "1":
         hw.spoof(comps, restart=state["restart"], log=lines.append)
     elif choice == "2":
@@ -337,7 +360,7 @@ def _ask():
 def main():
     if os.name == "nt":
         try:
-            ctypes.windll.kernel32.SetConsoleTitleW("Acciving Spoofer v2.0")
+            ctypes.windll.kernel32.SetConsoleTitleW("Acciving Spoofer v3.0")
         except Exception:
             pass
 
@@ -348,6 +371,7 @@ def main():
         "restart": True,
     }
     screen = "target"
+    hotkeys = {"g": "guids", "m": "mac", "v": "volume", "d": "disk", "p": "pci", "e": "monitor", "c": "cpu"}
 
     while True:
         if screen == "target":
@@ -368,15 +392,15 @@ def main():
 
         if choice in ("0", "q", "exit"):
             break
-        if choice in ("g", "m", "v"):
-            key = {"g": "guids", "m": "mac", "v": "volume"}[choice]
+        if choice in hotkeys:
+            key = hotkeys[choice]
             if state["target"] != "custom":
                 state["custom"] = dict(state["components"])
                 state["target"] = "custom"
             state["components"][key] = not state["components"][key]
             state["custom"] = dict(state["components"])
-        elif choice in ("b", "d", "u", "t"):
-            show_lines(["[i] kernel pack (SMBIOS / disk / GPU / TPM) is not wired yet — planned for v2.1."])
+        elif choice in ("b", "u", "t"):
+            show_lines(["[i] SMBIOS / GPU UUID / TPM live spoof requires a kernel driver or EFI module — not wired yet (kernel pack)."])
         elif choice == "5":
             state["restart"] = not state["restart"]
         elif choice == "6":
@@ -384,7 +408,7 @@ def main():
         elif choice in ("1", "2", "3", "4"):
             run_action(choice, state)
         else:
-            show_lines(["[!] unknown choice — press 0-6 or G / M / V"])
+            show_lines(["[!] unknown choice — press 0-6 or G / M / V / D / P / E / C"])
 
 
 if __name__ == "__main__":
