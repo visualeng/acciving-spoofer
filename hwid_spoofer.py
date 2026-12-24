@@ -161,7 +161,7 @@ def _run_ps(ps, timeout=30):
     try:
         return subprocess.run(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
     except Exception:
         return None
@@ -1371,6 +1371,14 @@ def main():
         if unknown:
             print(f"[!] Неизвестные компоненты: {', '.join(unknown)}. Доступно: {', '.join(COMPONENTS)}")
             sys.exit(2)
+
+    if not args.dry_run and not is_admin() and sys.stdout.isatty() and not os.environ.get("ACCIVING_NO_ELEVATE"):
+        try:
+            import acciving_ops as ops
+            if ops.relaunch_as_admin():
+                sys.exit(0)
+        except Exception:
+            pass
 
     if args.restore:
         ok = restore(comps, restart=not args.no_restart)
