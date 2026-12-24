@@ -7,14 +7,13 @@ import html
 import json
 import os
 import re
-import sqlite3
 import subprocess
 from datetime import datetime
 
 import acciving_ops as ops
 import hwid_spoofer as hw
 
-DB_PATH = os.path.join(ops.DATA_DIR, "history.db")
+DB_PATH = os.path.join(ops.DATA_DIR, "history.json")
 
 SNAP_PS = r"""
 [Console]::OutputEncoding=[System.Text.Encoding]::UTF8
@@ -167,63 +166,66 @@ def collect_snapshot():
 
 # ---------------------------------------------------------------- storage
 
-def _db():
+def _db_load():
+    try:
+        with open(DB_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data.setdefault("next_snapshot_id", 1)
+    data.setdefault("next_comparison_id", 1)
+    data.setdefault("snapshots", [])
+    data.setdefault("comparisons", [])
+    return data
+
+
+def _db_save(db):
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    con = sqlite3.connect(DB_PATH)
-    con.execute(
-        "CREATE TABLE IF NOT EXISTS snapshots("
-        "id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, label TEXT, data TEXT)"
-    )
-    con.execute(
-        "CREATE TABLE IF NOT EXISTS comparisons("
-        "id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, a_id INTEGER, b_id INTEGER, summary TEXT)"
-    )
-    return con
+    tmp = DB_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(db, f, ensure_ascii=False)
+    os.replace(tmp, DB_PATH)
 
 
 def take_snapshot(label="manual", data=None):
     if data is None:
         data = collect_snapshot()
     ts = data.get("collected_at") or datetime.now().isoformat(timespec="seconds")
-    con = _db()
-    try:
-        cur = con.execute(
-            "INSERT INTO snapshots(ts, label, data) VALUES (?, ?, ?)",
-            (ts, label, json.dumps(data, ensure_ascii=False)),
-        )
-        con.commit()
-        return cur.lastrowid
-    finally:
-        con.close()
+    db = _db_load()
+    sid = int(db["next_snapshot_id"])
+    db["next_snapshot_id"] = sid + 1
+    db["snapshots"].append({"id": sid, "ts": ts, "label": label, "data": data})
+    _db_save(db)
+    return sid
 
 
 def list_snapshots():
-    con = _db()
-    try:
-        rows = con.execute("SELECT id, ts, label, length(data) FROM snapshots ORDER BY id").fetchall()
-        return [{"id": r[0], "ts": r[1], "label": r[2], "size": r[3]} for r in rows]
-    finally:
-        con.close()
+    db = _db_load()
+    return [{"id": s.get("id"), "ts": s.get("ts"), "label": s.get("label"),
+             "size": len(json.dumps(s.get("data"), ensure_ascii=False))} for s in sorted(db["snapshots"], key=lambda x: x.get("id", 0))]
 
 
 def get_snapshot(sid):
-    con = _db()
     try:
-        row = con.execute("SELECT data FROM snapshots WHERE id=?", (int(sid),)).fetchone()
-        return json.loads(row[0]) if row else None
-    except (ValueError, sqlite3.Error):
+        sid = int(sid)
+    except (TypeError, ValueError):
         return None
-    finally:
-        con.close()
+    for s in _db_load()["snapshots"]:
+        if s.get("id") == sid:
+            return s.get("data")
+    return None
 
 
 def delete_snapshot(sid):
-    con = _db()
+    db = _db_load()
     try:
-        con.execute("DELETE FROM snapshots WHERE id=?", (int(sid),))
-        con.commit()
-    finally:
-        con.close()
+        sid = int(sid)
+    except (TypeError, ValueError):
+        return
+    db["snapshots"] = [s for s in db["snapshots"] if s.get("id") != sid]
+    _db_save(db)
 
 
 # ---------------------------------------------------------------- diff engine
@@ -300,27 +302,21 @@ def diff_lines(diff, limit=60):
 
 
 def record_comparison(a_id, b_id, diff):
-    con = _db()
-    try:
-        summary = json.dumps(diff_summary(diff))
-        con.execute(
-            "INSERT INTO comparisons(ts, a_id, b_id, summary) VALUES (?, ?, ?, ?)",
-            (datetime.now().isoformat(timespec="seconds"), int(a_id), int(b_id), summary),
-        )
-        con.commit()
-    finally:
-        con.close()
+    db = _db_load()
+    cid = int(db["next_comparison_id"])
+    db["next_comparison_id"] = cid + 1
+    db["comparisons"].append({
+        "id": cid, "ts": datetime.now().isoformat(timespec="seconds"),
+        "a": int(a_id), "b": int(b_id), "summary": json.dumps(diff_summary(diff)),
+    })
+    _db_save(db)
 
 
 def comparison_history(limit=20):
-    con = _db()
-    try:
-        rows = con.execute(
-            "SELECT id, ts, a_id, b_id, summary FROM comparisons ORDER BY id DESC LIMIT ?", (limit,)
-        ).fetchall()
-        return [{"id": r[0], "ts": r[1], "a": r[2], "b": r[3], "summary": r[4]} for r in rows]
-    finally:
-        con.close()
+    db = _db_load()
+    comps = sorted(db["comparisons"], key=lambda x: x.get("id", 0), reverse=True)[:limit]
+    return [{"id": c.get("id"), "ts": c.get("ts"), "a": c.get("a"), "b": c.get("b"),
+             "summary": c.get("summary")} for c in comps]
 
 
 def export_diff_html(a_id, b_id, diff, path=None):
