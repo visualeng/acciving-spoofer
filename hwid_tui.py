@@ -620,12 +620,12 @@ def boot_animation():
 def matrix_rain(seconds=2.6):
     if not COLORS_ON or os.environ.get("ACCIVING_NO_ANIM"):
         return
-    import random
+    import acciving_rng as rng
     size = shutil.get_terminal_size((80, 24))
     cols = max(20, min(size.columns - 2, 98))
     rows = max(12, min(size.lines - 1, 26))
     glyphs = "01<>/\\|#%&*+=ABCDEFabcdef"
-    drops = [{"y": random.randrange(-rows, 0), "len": random.randrange(4, 12)} for _ in range(cols)]
+    drops = [{"y": rng.randrange(-rows, 0), "len": rng.randrange(4, 12)} for _ in range(cols)]
     frames = int(seconds / 0.045)
     try:
         sys.stdout.write("\x1b[?25l")
@@ -636,12 +636,12 @@ def matrix_rain(seconds=2.6):
                 for k in range(drop["len"]):
                     y = drop["y"] - k
                     if 0 <= y < rows:
-                        grid[y][cx] = random.choice(glyphs)
+                        grid[y][cx] = rng.choice(glyphs)
                         colors[y][cx] = "white" if k == 0 else ("cyan" if k < 3 else "green")
                 drop["y"] += 1
                 if drop["y"] - drop["len"] > rows:
-                    drop["y"] = random.randrange(-6, 0)
-                    drop["len"] = random.randrange(4, 12)
+                    drop["y"] = rng.randrange(-6, 0)
+                    drop["len"] = rng.randrange(4, 12)
             out = []
             for y in range(rows):
                 line = []
@@ -757,18 +757,18 @@ def command_storm(real_lines):
     if not COLORS_ON or os.environ.get("ACCIVING_NO_ANIM"):
         show_lines(real_lines)
         return
-    import random
+    import acciving_rng as rng
     size = shutil.get_terminal_size((84, 26))
     view_rows = max(14, min(size.lines - 3, 34))
     verbs = ["spoofing", "patching", "rehashing", "rotating", "flushing", "scanning", "rebinding", "obfuscating", "rewriting", "encrypting", "finalizing"]
     targets = ["MachineGuid", "SMBIOS UUID", "Baseboard SN", "Disk serial", "Volume serial", "MAC address", "GPU PNP ID", "Monitor EDID", "CPU identifier", "SusClientId", "Steam cache", "ARP table", "DNS cache", "SCSI Enum", "TPM handle", "WinUpdate ID", "ProductId", "DHCP lease", "Prefetch", "USN journal"]
     stream = []
     for line in real_lines:
-        for _ in range(random.randrange(4, 9)):
-            stream.append(("cmd", f"C:\\Windows\\system32> acciving --{random.choice(verbs)} {random.choice(targets)} .. {random.randrange(0x100, 0xFFFFFF):06X}"))
+        for _ in range(rng.randrange(4, 9)):
+            stream.append(("cmd", f"C:\\Windows\\system32> acciving --{rng.choice(verbs)} {rng.choice(targets)} .. {rng.randrange(0x100, 0xFFFFFF):06X}"))
         stream.append(("real", line))
     for _ in range(10):
-        stream.append(("cmd", f"C:\\Windows\\system32> acciving --finalize identity .. {random.randrange(0x100, 0xFFFFFF):06X}"))
+        stream.append(("cmd", f"C:\\Windows\\system32> acciving --finalize identity .. {rng.randrange(0x100, 0xFFFFFF):06X}"))
     try:
         sys.stdout.write("\x1b[?25l")
         shown = []
