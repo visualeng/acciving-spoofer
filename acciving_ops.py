@@ -20,7 +20,7 @@ from datetime import datetime
 import hwid_spoofer as hw
 
 APP_NAME = "Acciving"
-VERSION = "7.0.0"
+VERSION = "7.1.0"
 REPO = "visualeng/acciving-spoofer"
 TASK_NAME = "AccivingSpooferReapply"
 HKLM = winreg.HKEY_LOCAL_MACHINE
