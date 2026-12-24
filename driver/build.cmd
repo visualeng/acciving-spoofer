@@ -40,7 +40,7 @@ if not defined WLIB (
 )
 if not exist "..\dist" mkdir "..\dist"
 
-cl /nologo /c /kernel /GS- /Gm- /Zl /W3 /D_AMD64_ /DAMD64 /DWIN32=100 /D_WIN32_WINNT=0x0A00 /DNT=1 /D_X86_=1 /I"%WINC%\km" /I"%WINC%\km\crt" /I"%WINC%\shared" /Fo"acciving_kernel.obj" "acciving_kernel.c"
+cl /nologo /c /kernel /GS- /Gm- /Zl /W3 /D_KERNEL_MODE=1 /D_AMD64_ /DAMD64 /DWIN32=100 /D_WIN32_WINNT=0x0A00 /DNT=1 /D_X86_=1 /I"%WINC%\km" /I"%WINC%\km\crt" /I"%WINC%\shared" /Fo"acciving_kernel.obj" "acciving_kernel.c"
 if errorlevel 1 exit /b 1
 
 link /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry /NODEFAULTLIB /OPT:REF /OUT:"..\dist\acciving_kernel.sys" "acciving_kernel.obj" "%WLIB%\km\x64\ntoskrnl.lib" "%WLIB%\km\x64\BufferOverflowK.lib"
