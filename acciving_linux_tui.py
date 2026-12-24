@@ -298,12 +298,12 @@ def boot_animation():
 def matrix_rain(seconds=2.4):
     if not COLORS_ON or os.environ.get("ACCIVING_NO_ANIM"):
         return
-    import random
+    import acciving_rng as rng
     size = shutil.get_terminal_size((84, 24))
     cols = max(20, min(size.columns - 2, 98))
     rows = max(12, min(size.lines - 1, 26))
     glyphs = "01<>/\\|#%&*+=ABCDEFabcdef"
-    drops = [{"y": random.randrange(-rows, 0), "len": random.randrange(4, 12)} for _ in range(cols)]
+    drops = [{"y": rng.randrange(-rows, 0), "len": rng.randrange(4, 12)} for _ in range(cols)]
     try:
         sys.stdout.write("\x1b[?25l")
         for _ in range(int(seconds / 0.045)):
@@ -313,12 +313,12 @@ def matrix_rain(seconds=2.4):
                 for k in range(drop["len"]):
                     y = drop["y"] - k
                     if 0 <= y < rows:
-                        grid[y][cx] = random.choice(glyphs)
+                        grid[y][cx] = rng.choice(glyphs)
                         colors[y][cx] = "white" if k == 0 else ("cyan" if k < 3 else "green")
                 drop["y"] += 1
                 if drop["y"] - drop["len"] > rows:
-                    drop["y"] = random.randrange(-6, 0)
-                    drop["len"] = random.randrange(4, 12)
+                    drop["y"] = rng.randrange(-6, 0)
+                    drop["len"] = rng.randrange(4, 12)
             out = ["".join(" " if ch == " " else paint(ch, colors[y][x] or "green") for x, ch in enumerate(row))
                    for y, row in enumerate(grid)]
             sys.stdout.write("\x1b[2J\x1b[3J\x1b[H" + "\n".join(out))
