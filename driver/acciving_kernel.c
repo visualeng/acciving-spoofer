@@ -14,7 +14,7 @@
  * PhysicalDriveN renumbering.
  */
 
-#include <ntddk.h>
+#include <wdm.h>
 #include <intrin.h>
 
 #define ACC_TAG 'vccA'
