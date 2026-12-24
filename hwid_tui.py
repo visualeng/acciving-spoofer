@@ -169,7 +169,7 @@ def box(title, rows, color="cyan"):
 
 
 def _info_lines(state, target_screen=False):
-    rows = [""] * 18
+    rows = [""] * 19
     if COLORS_ON:
         title = gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v3.0", "cyan")
     else:
@@ -187,16 +187,14 @@ def _info_lines(state, target_screen=False):
 
 def _header(state, target_screen=False):
     info = _info_lines(state, target_screen)
-    if COLORS_ON and acciving_logo is not None:
+    art = None
+    if acciving_logo is not None:
         try:
-            art = acciving_logo.ansi_lines()
+            art = acciving_logo.ascii_lines(color=COLORS_ON)
         except Exception:
-            art = []
-        if len(art) == len(info):
-            out = []
-            for i in range(len(info)):
-                out.append("  " + pad(art[i], 36) + "   " + info[i])
-            return out
+            art = None
+    if art and len(art) == len(info):
+        return ["  " + pad(art[i], 36) + "   " + info[i] for i in range(len(info))]
     return ["  " + row for row in info if row]
 
 
