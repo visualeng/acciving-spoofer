@@ -1,0 +1,32 @@
+name: Build EXE
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install PyInstaller
+        run: py -m pip install --upgrade pyinstaller
+
+      - name: Build
+        run: py -m PyInstaller --onefile --console --name hwid_spoofer hwid_spoofer.py
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hwid_spoofer
+          path: dist/hwid_spoofer.exe
