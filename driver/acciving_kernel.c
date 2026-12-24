@@ -370,12 +370,14 @@ static ULONG acc_inst_len(const UCHAR* p, ULONG max)
 
 static VOID acc_write_code(PVOID addr, const UCHAR* bytes, ULONG len)
 {
-    KIRQL irql = KeRaiseIrqlToDpcLevel();
-    UINT64 cr0 = __readcr0();
+    KIRQL oldIrql;
+    UINT64 cr0;
+    KeRaiseIrql(HIGH_LEVEL, &oldIrql);
+    cr0 = __readcr0();
     __writecr0(cr0 & ~0x10000ULL);
     RtlCopyMemory(addr, bytes, len);
     __writecr0(cr0);
-    KeLowerIrql(irql);
+    KeLowerIrql(oldIrql);
 }
 
 /* ---------------------------------------------------------------- hook */
@@ -668,7 +670,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     {
         LARGE_INTEGER t;
         KeQuerySystemTime(&t);
-        g_Seed = (ULONG)(t.QuadPart >> 8) ^ (ULONG)KeQueryPerformanceCounter(NULL).QuadPart ^ 0xA5C3F17BUL;
+        g_Seed = (ULONG)(t.QuadPart >> 8) ^ (ULONG)(t.QuadPart >> 32) ^ 0xA5C3F17BUL;
         if (g_Seed == 0) g_Seed = 0x13572468UL;
     }
 
