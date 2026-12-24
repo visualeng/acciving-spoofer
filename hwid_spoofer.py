@@ -27,7 +27,7 @@ import ctypes
 import json
 import os
 import re
-import secrets
+import acciving_rng as secrets
 import subprocess
 import sys
 import uuid
