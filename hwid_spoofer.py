@@ -751,7 +751,8 @@ def load_backup():
         if not isinstance(data.get(key), dict):
             data[key] = {}
     data.setdefault("created_at", None)
-    data["version"] = BACKUP_VERSION
+    if not isinstance(data.get("version"), int):
+        data["version"] = 1
     return data
 
 
