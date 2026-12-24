@@ -66,3 +66,59 @@ def ascii_lines(color=True):
             parts.append(f"\x1b[38;2;{r};{g};{b}m{ch}")
         out.append("".join(parts) + reset)
     return out
+
+
+# ---- compact logo for menu header ----
+COMPACT_W = 26
+COMPACT_ROWS = 13
+
+COMPACT_CHARS = [
+    "                          ",
+    "   ..::: :-.......        ",
+    ". -=-=+=-+%*+++=+=-.      ",
+    ":-#%%*+*#@@@##***#*:      ",
+    "-#@@@@#@@@@@#@%*%@@-.     ",
+    "*@@@@@@@@@@@@@@#%@@+:     ",
+    ":@@@@@-*%%#+.:: .*+=:     ",
+    "                          ",
+    "                += .=-.   ",
+    " :.:==:.==*:-#*+@@#+#+.   ",
+    "%@#%@@%-@@@*@@@%*@@*:-.   ",
+    "#@#=@@@:#@@**@@*=*%#:     ",
+    "+#+:#@#-=%#==**-:-==.     ",
+]
+
+COMPACT_COLORS = [
+    "2f27242e1f1b2515133c231f61312e6631315f2d2a5a2d2b6134345b2b2b3f1d1d321c19381f1d3c21213e22213e1d1d3e1d1b361e1b2e1e1a2e1e1c311f1b38221e39221d38221d3c241f3d2422",
+    "5b18194316165b3d3a7d434096272bbd2a2bc3383ab44245732420ab3e3fd04f529a282b8c1c21932324972222a01a1ea51f238b1e205418163d13144416194216163613122d100c2b0f0c2a0f0e",
+    "811818582e2eba5b58df5451df4144f14c4ef96364ea5f5db15f5bae7c73ffb2afff8b8cff6e6fff7270ff6a63fd5250ff6767ff5652d746457828284c19192f100e1c09041008000e0700130800",
+    "b72d25946860c8a699fcb399ffb19dfd7b73fa7567c79789aeac9effffe0fffff2ffc3b5ff9f9fffa39eff8f89ff7f7eff8e82ff9977fa8f6bb93f3a6e21224a1d1e29110e0a08010904010d0700",
+    "ce4e38e1aa73f5eebbffffe5ffffffffd6beeda179ffffe0fffff1fffffffffffffffff5f9a588ffcbadffbca5fc8469ffc18fffffe0fdd89db74e3b7825233e161724100c0a08030a04010e0700",
+    "cd8d5efff7bbffffd5ffffe9fffffffffffffde7b4fffffffffffffffffffffffffffffffffbd0ffffefffffffd5a878e3c484ffffd0f6d597b87f588e5843381a17160b070605000e0700150700",
+    "735a3fdfcfa1e9e1adeae2bde7e1bdceceb47e7863afa887c3bd9bcac3a4b7b3989c9782554f3d6e624f685e4f562a21733e23b69f68a9885aac7c54815d46281a131207040c09000c0500130700",
+    "0e030022170e2d2216251e121c140b0e07000000000200000a03000c03000900000600000b00000600000400001305000d000005000020110c412b1c32201732231a412f252d1a131508030d0500",
+    "1300001100001200001200001200001200001a01001b03001600001b00002300002a04062200002304042106041d07029589698d77515e3c2866473293755a8c634d754634512a1c1e0c06120700",
+    "5a3d287359436145377861488f7c638e7b63745a4b64413597806a9a8369b49f89775c4b8d735bc2b193b5a383a58f67f7e59efff09dd1ae66b58353d7a674b880517c3c2858221a300e0c190803",
+    "d9be76f0dd9bd3b171d6bd7efffcc3ffffcddcc9948f6445fff8b9fffcc3ffffcfc9a269f1d18fffffc4fffcbbeeb984d99752ffd989ffe691d88a5db14631b3573f85342a561615360f0e150700",
+    "e6aa65ffdd90e4a965c9723dffe4a3ffffc6f9ce98b33d1eeeb070fff8b9fff7bbe9855ced9960ffeda6ffe3a2f68970ed604efb9467f7b67af5a477ad3d3a7218195b19183a120b1f0903120400",
+    "dc7548f7ad76e96d4ed53824f99a6dffd4a7ff947af23c2ded5d3effb083ffa483fb5245ef4f39ff916dff9174e04b40d12c24df4837e65947dd624b91362e490e0d5316153b1716291713281510",
+]
+
+
+def compact_lines(color=True):
+    """Compact menu-header logo (COMPACT_ROWS lines)."""
+    if not color:
+        return list(COMPACT_CHARS)
+    reset = "\x1b[0m"
+    out = []
+    for row, cols in zip(COMPACT_CHARS, COMPACT_COLORS):
+        parts = []
+        for x, ch in enumerate(row):
+            if ch == " ":
+                parts.append(" ")
+                continue
+            hx = cols[x * 6:x * 6 + 6]
+            r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+            parts.append(f"\x1b[38;2;{r};{g};{b}m{ch}")
+        out.append("".join(parts) + reset)
+    return out
