@@ -56,7 +56,7 @@ jobs:
         run: py -m pip install --upgrade pyinstaller
 
       - name: Build Acciving Spoofer (single exe, TUI + CLI + kernel driver bundled, UPX compressed)
-        run: py -m PyInstaller --noconfirm --onefile --console --icon acciving.ico --upx-dir "$env:UPX_DIR" --exclude-module tkinter --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module lib2to3 --exclude-module setuptools --exclude-module pip --exclude-module ensurepip --exclude-module distutils --exclude-module ssl --exclude-module _ssl --exclude-module urllib --exclude-module http --exclude-module hashlib --exclude-module _hashlib --exclude-module hmac --exclude-module random --exclude-module secrets --exclude-module asyncio --exclude-module xmlrpc --exclude-module ftplib --exclude-module smtplib --exclude-module imaplib --exclude-module poplib --exclude-module telnetlib --name acciving_spoofer --add-data "dist\acciving_kernel.sys;." acciving_spoofer.py
+        run: py -m PyInstaller --noconfirm --onefile --console --icon acciving.ico --upx-dir "$env:UPX_DIR" --exclude-module tkinter --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module lib2to3 --exclude-module setuptools --exclude-module pip --exclude-module ensurepip --exclude-module distutils --exclude-module ssl --exclude-module _ssl --exclude-module urllib --exclude-module http --exclude-module hashlib --exclude-module _hashlib --exclude-module hmac --exclude-module random --exclude-module secrets --exclude-module asyncio --exclude-module xmlrpc --exclude-module ftplib --exclude-module smtplib --exclude-module imaplib --exclude-module poplib --exclude-module telnetlib --exclude-module sqlite3 --exclude-module _sqlite3 --name acciving_spoofer --add-data "dist\acciving_kernel.sys;." acciving_spoofer.py
 
       - name: Smoke test Windows exe
         shell: pwsh
@@ -64,6 +64,12 @@ jobs:
           $out = "0" | .\dist\acciving_spoofer.exe
           if ($LASTEXITCODE -ne 0) { throw "exe exited with $LASTEXITCODE" }
           if (-not (($out -join "`n") -match "ACCIVING SPOOFER")) { throw "exe smoke test output mismatch" }
+          .\dist\acciving_spoofer.exe --list-snapshots
+          if ($LASTEXITCODE -ne 0) { throw "list-snapshots failed" }
+          .\dist\acciving_spoofer.exe --snapshot ci-smoke
+          if ($LASTEXITCODE -ne 0) { throw "snapshot failed" }
+          .\dist\acciving_spoofer.exe --list-snapshots
+          if ($LASTEXITCODE -ne 0) { throw "list-snapshots after snapshot failed" }
           Write-Host "Windows exe smoke OK"
 
       - name: Upload artifacts
@@ -114,7 +120,7 @@ jobs:
         run: python3 -m pip install --upgrade pyinstaller
 
       - name: Build Linux binary (stripped + UPX)
-        run: python3 -m PyInstaller --noconfirm --onefile --console --strip --upx-dir "$(dirname "$(command -v upx)")" --exclude-module tkinter --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module lib2to3 --exclude-module setuptools --exclude-module pip --exclude-module ensurepip --exclude-module distutils --exclude-module ssl --exclude-module _ssl --exclude-module urllib --exclude-module http --exclude-module hashlib --exclude-module _hashlib --exclude-module hmac --exclude-module random --exclude-module secrets --exclude-module asyncio --exclude-module xmlrpc --exclude-module ftplib --exclude-module smtplib --exclude-module imaplib --exclude-module poplib --exclude-module telnetlib --name acciving_spoofer_linux acciving_spoofer.py
+        run: python3 -m PyInstaller --noconfirm --onefile --console --strip --upx-dir "$(dirname "$(command -v upx)")" --exclude-module tkinter --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module lib2to3 --exclude-module setuptools --exclude-module pip --exclude-module ensurepip --exclude-module distutils --exclude-module ssl --exclude-module _ssl --exclude-module urllib --exclude-module http --exclude-module hashlib --exclude-module _hashlib --exclude-module hmac --exclude-module random --exclude-module secrets --exclude-module asyncio --exclude-module xmlrpc --exclude-module ftplib --exclude-module smtplib --exclude-module imaplib --exclude-module poplib --exclude-module telnetlib --exclude-module sqlite3 --exclude-module _sqlite3 --name acciving_spoofer_linux acciving_spoofer.py
 
       - name: Smoke test Linux binary
         run: |
