@@ -47,7 +47,7 @@ if not exist "..\dist" mkdir "..\dist"
 
 set "INCLUDE="
 set "LIB="
-"%CLX64%" /nologo /c /kernel /GS- /Gm- /Zl /W3 /D_AMD64_ /DAMD64 /DWIN32=100 /D_WIN32_WINNT=0x0A00 /DNT=1 /D_X86_=1 /I"%WINC%\km" /I"%WINC%\km\crt" /I"%WINC%\shared" /Fo"acciving_kernel.obj" "acciving_kernel.c"
+"%CLX64%" /nologo /c /kernel /GS- /Gm- /Zl /W3 /D_AMD64_ /DAMD64 /DWIN32=100 /D_WIN32_WINNT=0x0A00 /DNT=1 /I"%WINC%\km" /I"%WINC%\km\crt" /I"%WINC%\shared" /Fo"acciving_kernel.obj" "acciving_kernel.c"
 if errorlevel 1 exit /b 1
 
 "%LINKX64%" /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry /NODEFAULTLIB /OPT:REF /OUT:"..\dist\acciving_kernel.sys" "acciving_kernel.obj" "%WLIB%\km\x64\ntoskrnl.lib" "%WLIB%\km\x64\BufferOverflowK.lib"
