@@ -20,7 +20,7 @@ from datetime import datetime
 import hwid_spoofer as hw
 
 APP_NAME = "Acciving"
-VERSION = "4.0.0"
+VERSION = "5.0.0"
 REPO = "visualeng/acciving-spoofer"
 TASK_NAME = "AccivingSpooferReapply"
 HKLM = winreg.HKEY_LOCAL_MACHINE
@@ -883,6 +883,238 @@ def restore_storage_extras(log=print):
     backup["volume_guid"] = []
     _save_storage_backup(backup)
     return ok
+
+
+# ---------------------------------------------------------------- process guard / info / sweep
+
+AC_KEYWORDS = [
+    "easyanticheat", "eac_", "easyanti", "beservice", "battleye", "beclient",
+    "vgc", "vgk", "vanguard", "faceit", "esea", "xigncode", "gameguard",
+    "pnkbstr", "mhyprot", "ace-guard", "anticheat", "gameguardian",
+]
+GAME_KEYWORDS = [
+    "valorant", "cs2", "r5apex", "apex", "fortnite", "rust", "fivem",
+    "gta5", "gtav", "warzone", "cod", "pubg", "destiny", "rainbow", "r6",
+]
+
+
+def _running_processes():
+    import csv
+    import io
+    try:
+        r = subprocess.run(
+            ["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+            encoding="mbcs", errors="replace", timeout=20,
+        )
+    except Exception:
+        return []
+    out = []
+    for row in csv.reader(io.StringIO(r.stdout or "")):
+        if len(row) >= 2:
+            out.append((row[0], row[1]))
+    return out
+
+
+def anticheat_running():
+    hits = []
+    for name, pid in _running_processes():
+        low = name.lower()
+        if any(k in low for k in AC_KEYWORDS):
+            hits.append(f"{name} ({pid})")
+    return hits
+
+
+def process_audit(log=print):
+    procs = _running_processes()
+    ac, game, steam = [], [], []
+    for name, pid in procs:
+        low = name.lower()
+        if any(k in low for k in AC_KEYWORDS):
+            ac.append((name, pid))
+        elif any(k in low for k in GAME_KEYWORDS):
+            game.append((name, pid))
+        elif "steam" in low:
+            steam.append((name, pid))
+    lines = [f"[i] processes scanned: {len(procs)}"]
+    if ac:
+        lines.append(f"[!] anti-cheat processes ({len(ac)}): " + ", ".join(f"{n} ({p})" for n, p in ac[:10]))
+    else:
+        lines.append("[+] anti-cheat processes: none")
+    if game:
+        lines.append(f"[!] game processes ({len(game)}): " + ", ".join(f"{n} ({p})" for n, p in game[:10]))
+    else:
+        lines.append("[+] game processes: none")
+    if steam:
+        lines.append("[i] steam: " + ", ".join(n for n, _ in steam[:4]))
+    for line in lines:
+        log(line)
+    return lines
+
+
+def system_info_lines():
+    import acciving_history as hist
+    snap = hist.collect_snapshot()
+    osd = snap.get("os") or {}
+    cpu = (snap.get("cpu") or [{}])[0]
+    ram = sum(int(m.get("Capacity") or 0) for m in (snap.get("memory") or []))
+    gpus = ", ".join(str(g.get("Name")) for g in (snap.get("gpu") or [])[:2])
+    disks = ", ".join(f"{d.get('Model')} ({int(d.get('Size') or 0) // (1024 ** 3)} GB)" for d in (snap.get("disks") or []))
+    bios = snap.get("bios") or {}
+    board = snap.get("baseboard") or {}
+    system = snap.get("system") or {}
+    reg = snap.get("registry") or {}
+    lines = [
+        f"[i] os: {osd.get('Caption')}  build {osd.get('BuildNumber')}",
+        f"[i] host: {reg.get('ComputerName')}  user: {os.environ.get('USERNAME', '?')}",
+        f"[i] cpu: {cpu.get('Name')}  ({cpu.get('NumberOfCores')}c / {cpu.get('NumberOfLogicalProcessors')}t)",
+        f"[i] ram: {ram // (1024 ** 3)} GB  ({len(snap.get('memory') or [])} modules)",
+        f"[i] gpu: {gpus or '-'}",
+        f"[i] board: {board.get('Manufacturer')} {board.get('Product')}  bios: {bios.get('SMBIOSBIOSVersion')}",
+        f"[i] uuid: {system.get('UUID')}",
+        f"[i] disks: {disks or '-'}",
+        f"[i] volumes: " + ", ".join(f"{k}: {v.get('serial')}" for k, v in (snap.get("volumes") or {}).items()),
+    ]
+    ps = _ps(
+        "$os=Get-CimInstance Win32_OperatingSystem; $up=(Get-Date)-$os.LastBootUpTime; "
+        "$sb='unknown'; try { $sb=[string](Confirm-SecureBootUEFI) } catch { $sb='n/a (legacy/cmd)' }; "
+        "$tpm='?'; try { $t=(Get-Tpm); $tpm='present=' + $t.TpmPresent + ' ready=' + $t.TpmReady } catch { $tpm='n/a' }; "
+        "Write-Output ('UPTIME|' + [int]$up.TotalMinutes); "
+        "Write-Output ('SECUREBOOT|' + $sb); Write-Output ('TPM|' + $tpm); "
+        "Write-Output ('INSTALL|' + $os.InstallDate)"
+    )
+    if ps:
+        for ln in (ps.stdout or "").splitlines():
+            if ln.startswith("UPTIME|"):
+                mins = ln.split("|", 1)[1]
+                try:
+                    m = int(mins)
+                    lines.append(f"[i] uptime: {m // 60}h {m % 60}m")
+                except ValueError:
+                    pass
+            elif ln.startswith("SECUREBOOT|"):
+                lines.append(f"[i] secure boot: {ln.split('|', 1)[1]}")
+            elif ln.startswith("TPM|"):
+                lines.append(f"[i] tpm: {ln.split('|', 1)[1]}")
+            elif ln.startswith("INSTALL|"):
+                lines.append(f"[i] windows install: {ln.split('|', 1)[1]}")
+    for line in lines:
+        if line:
+            pass
+    return lines
+
+
+def network_info_lines():
+    adapters = _ps_json(
+        "Get-NetAdapter -ErrorAction SilentlyContinue | Select-Object Name,Status,MacAddress,LinkSpeed,InterfaceDescription,PnpDeviceID | ConvertTo-Json -Compress"
+    )
+    ips = _ps_json(
+        "Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object InterfaceAlias,IPAddress,PrefixLength | ConvertTo-Json -Compress"
+    )
+    def lst(x):
+        if x is None:
+            return []
+        return x if isinstance(x, list) else [x]
+    lines = []
+    for a in lst(adapters):
+        lines.append(
+            f"[i] {a.get('Name')} [{a.get('Status')}] mac={a.get('MacAddress') or '-'} "
+            f"speed={a.get('LinkSpeed')}  {str(a.get('InterfaceDescription') or '')[:40]}"
+        )
+    for ip in lst(ips):
+        if ip.get("IPAddress") not in ("127.0.0.1",):
+            lines.append(f"[i] ip {ip.get('InterfaceAlias')}: {ip.get('IPAddress')}/{ip.get('PrefixLength')}")
+    if not lines:
+        lines = ["[i] no network adapters found"]
+    return lines
+
+
+def autostart_lines():
+    ps = r"""
+$run=@()
+foreach($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce')){
+  if(Test-Path $k){
+    $p=Get-ItemProperty $k
+    foreach($n in $p.PSObject.Properties){
+      if($n.Name -notlike 'PS*'){ $run += [pscustomobject]@{source=$k; name=$n.Name; value=[string]$n.Value} }
+    }
+  }
+}
+$tasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' } | Select-Object TaskName,TaskPath,State)
+@{run=$run; tasks=$tasks} | ConvertTo-Json -Depth 4 -Compress
+"""
+    data = _ps_json(ps)
+    lines = []
+    if not isinstance(data, dict):
+        return ["[!] autostart audit failed"]
+    runs = data.get("run") or []
+    if isinstance(runs, dict):
+        runs = [runs]
+    lines.append(f"[i] Run / RunOnce entries: {len(runs)}")
+    for r in runs[:25]:
+        val = str(r.get("value") or "")
+        src = str(r.get("source") or "")
+        tag = "HKLM" if "HKLM" in src else "HKCU"
+        lines.append(f"    [{tag}] {r.get('name')}: {val[:58]}")
+    tasks = data.get("tasks") or []
+    if isinstance(tasks, dict):
+        tasks = [tasks]
+    lines.append(f"[i] non-Microsoft scheduled tasks: {len(tasks)}")
+    for t in tasks[:25]:
+        lines.append(f"    {t.get('TaskPath')}{t.get('TaskName')} [{t.get('State')}]")
+    return lines
+
+
+def deep_clean(log=print):
+    """Глубокая чистка: MRU реестра, корзина, ARP, USN journal, temp/prefetch/steam."""
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    removed = 0
+    keys = [
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32\OpenSavePidlMRU",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32\LastVisitedPidlMRU",
+    ]
+    keep = {"mrulist", "mrulistex", "cidesktop"}
+    for k in keys:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, k, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+                i = 0
+                names = []
+                while True:
+                    try:
+                        names.append(winreg.EnumValue(key, i)[0])
+                        i += 1
+                    except OSError:
+                        break
+                for n in names:
+                    if n.lower() in keep:
+                        continue
+                    try:
+                        winreg.DeleteValue(key, n)
+                        removed += 1
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    log(f"[+] MRU values removed: {removed}")
+    _ps("try { Clear-RecycleBin -DriveLetter $env:SystemDrive.TrimEnd(':') -Force -ErrorAction SilentlyContinue; Write-Output 'RB_OK' } catch {}", timeout=60)
+    log("[+] recycle bin cleared")
+    try:
+        subprocess.run(["netsh", "interface", "ip", "delete", "arpcache"], capture_output=True, timeout=20)
+        log("[+] arp cache cleared")
+    except Exception:
+        pass
+    try:
+        r = subprocess.run(["fsutil", "usn", "deletejournal", "/D", "C:"], capture_output=True, timeout=60)
+        log("[+] usn journal deleted" if r.returncode == 0 else "[i] usn journal: not deleted")
+    except Exception:
+        pass
+    clean_traces(log=log, steam=True)
+    log("[i] deep sweep complete")
+    return True
 
 
 # ---------------------------------------------------------------- fun / extra tools
