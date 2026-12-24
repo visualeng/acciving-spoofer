@@ -1,84 +1,83 @@
 # Acciving Spoofer
 
-User-mode HWID toolkit для Windows 10/11: меняет идентификаторы, которые читают игры, античиты и лицензионные проверки, и сохраняет оригиналы для отката.
+User-mode HWID toolkit + диагностика для Windows 10/11: меняет идентификаторы, которые читают игры, античиты и лицензионные проверки, сохраняет оригиналы для отката, ведёт историю конфигурации и ищет аномалии.
 
-## Что умеет
+## Быстрый старт
+
+```powershell
+.\acciving_spoofer.exe            # анимация загрузки -> меню
+```
+
+Один exe: без аргументов — интерактивное меню, с аргументами — CLI. При запуске из консоли сам запрашивает UAC. Перед меню проигрывается быстрая ASCII-анимация загрузки (~0.7 c, только в цветном терминале).
+
+## Возможности
+
+### Спуфинг (user-mode)
 
 | Компонент | Что меняет |
 |-----------|------------|
 | `GUIDs` | `MachineGuid`, `MachineId`, `HwProfileGuid`, `ProductId`, `SusClientId`, `ComputerName` + `Hostname` |
-| `MAC` | MAC-адреса физических адаптеров (`NetworkAddress` + перезапуск адаптера) |
-| `Volume` | Серийные номера всех фиксированных томов (правка загрузочного сектора NTFS / FAT32 / FAT / exFAT) |
-| `Disk` | GPT disk GUID (через `diskpart uniqueid`) и MBR signature не-загрузочных дисков |
-| `PCI/GPU` | `HardwareID` / `CompatibleIDs`: `SUBSYS_XXXXXXXX` + `REV_XX` у GPU, NIC, audio, USB + синхронизация `PnPInstanceId` в `Control\Network` |
-| `Monitor` | EDID в реестре: PNP ID, product code, серийник, дата, `0xFF`-дескриптор, чексуммы (`Enum\DISPLAY` + кэши `GraphicsDrivers`) |
-| `CPU` | `ProcessorNameString`, `Identifier` в `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\N` |
+| `MAC` | MAC-адреса физических адаптеров (`NetworkAddress` + перезапуск) |
+| `Volume` | Серийники всех фиксированных томов (загрузочный сектор NTFS / FAT32 / FAT / exFAT) |
+| `Disk` | GPT disk GUID (`diskpart uniqueid`) и MBR signature не-загрузочных дисков |
+| `PCI/GPU` | `HardwareID` / `CompatibleIDs`: `SUBSYS` + `REV` у GPU, NIC, audio, USB + `PnPInstanceId` в `Control\Network` |
+| `Monitor` | EDID в реестре: PNP ID, product code, серийник, дата, `0xFF`-дескриптор, чексуммы |
+| `CPU` | `ProcessorNameString`, `Identifier` в `HKLM\HARDWARE` (переприменять после ребута) |
 
-## Интерфейс (cmd)
+Пресеты: `EAC ban`, `Steam`, `HWID`, `Privacy`, `Custom`. Бэкап: `C:\ProgramData\hwid_spoofer_backup.json` (ACL SYSTEM/Administrators). Старый бэкап v2 автоматически дополняется разделами v3+.
 
-```powershell
-.\acciving_spoofer.exe            # меню: что спуферим -> действия
-```
+### Ghost History / Identity Diff Engine / Anomaly Detector / Device Genealogy / DNA
 
-Или из исходника:
+- **Ghost History** — история снимков конфигурации в SQLite (`C:\ProgramData\Acciving\history.db`): снимки до/после спуфа, ручные, таймлайн с числом изменений, появление/исчезновение устройств. Снимок собирает WMI + реестр: SMBIOS/BIOS/плата, CPU, RAM, диски, GPU, монитор, сеть, PnP-устройства, драйверы (`Win32_PnPSignedDriver`), тома, TPM.
+- **Identity Diff Engine** — сравнение любых двух снимков (`added` / `removed` / `changed`), история сравнений, экспорт в HTML (`reports\diff_*.html`) и JSON.
+- **System Anomaly Detector** — локальный анализ без сети: изменения драйверов (с приоритетом для DiskDrive/Display/Net/USB/TPM), появившиеся/пропавшие устройства, несовпадение имени CPU (WMI vs HARDWARE), рассинхрон `Enum\PCI` и `Control\Network`, дубли MAC, пустые/дефолтные UUID и серийники BIOS, изменения MachineGuid.
+- **Device Genealogy** — по всем снимкам: когда устройство впервые появилось, последний раз виделось, сколько снимков присутствовало, история статусов и версий драйверов.
+- **Hardware DNA Visualizer** — интерактивная карта в cmd: `SYSTEM → CPU / MOTHERBOARD → BIOS / GPU / RAM / NIC / PCI / USB / STORAGE → VOLUME / MONITOR / TPM`; проблемные устройства подсвечиваются, по номеру узла — детали.
 
-```powershell
-py .\hwid_tui.py
-```
+### Инструменты
 
-Два экрана:
+- **Verify** — полный HWID-отчёт (`reports\verify_*.txt`).
+- **Cleaner** — Prefetch, Temp, Recent, CrashDumps, WER, DNS-кэш, кэш Steam.
+- **Steam clean** — `logs`, `appcache\httpcache`, `librarycache`, `config\htmlcache`.
+- **Restore point** — `Checkpoint-Computer` через PowerShell.
+- **Export / Import backup** — копия бэкапа в `Acciving\backups`, импорт из JSON.
+- **Persistence** — задача `AccivingSpooferReapply` (ONSTART, SYSTEM) переприменяет профиль `last` (CPU / EDID / PCI / MAC / GUIDs), лог в `Acciving\reapply.log`.
+- **Profiles** — сохранить текущую идентичность как профиль, применить, удалить. Spoof автоматически сохраняет профиль `last`.
+- **Storage extras** — ротация `Enum\SCSI\Disk&Ven_...&Prod_...` и volume GUID для **незагрузочных** томов (загрузочный диск всегда пропускается), откат отдельной кнопкой.
+- **Update** — проверка GitHub Releases и скачивание нового `acciving_spoofer.exe` в Downloads.
 
-1. **What are we spoofing?** — выбор цели: `1` EAC ban, `2` Steam, `3` HWID, `4` Privacy, `5` Custom.
-2. **Dashboard** — компоненты переключаются буквами `G M V D P E C` (цель становится `Custom`), и действия:
-
-| # | Action | Что делает |
-|---|--------|------------|
-| 1 | Spoof | применить выбранные компоненты |
-| 2 | Restore | откатить оригиналы из бэкапа |
-| 3 | Status | показать текущие идентификаторы, диски, монитор, CPU, бэкап |
-| 4 | Dry run | показать, что было бы изменено, без записи |
-| 5 | Adapters | переключатель перезапуска сетевых адаптеров после спуфа |
-| 6 | Target | вернуться к выбору цели |
-| 0 | Exit | выход |
-
-Пункты `B` (SMBIOS), `U` (GPU UUID), `T` (TPM) в меню помечены `soon` — это kernel pack, см. ниже.
-
-Логотип в шапке — цветной ASCII-арт из `acciving_logo.py` (в цветном терминале символы окрашены в цвета исходной картинки, в plain — обычные символы).
-
-## CLI
+### CLI
 
 ```powershell
-py .\hwid_spoofer.py                        # сменить всё + бэкап
-py .\hwid_spoofer.py --restore              # вернуть оригиналы
-py .\hwid_spoofer.py --only guids,volume    # только выбранные компоненты
-py .\hwid_spoofer.py --dry-run              # предпросмотр без записи
-py .\hwid_spoofer.py --no-restart           # не перезапускать адаптеры
+acciving_spoofer.exe                 # меню
+acciving_spoofer.exe --restore
+acciving_spoofer.exe --only guids,volume
+acciving_spoofer.exe --dry-run
+acciving_spoofer.exe --no-restart
+acciving_spoofer.exe --verify
+acciving_spoofer.exe --snapshot [label]
+acciving_spoofer.exe --list-snapshots
+acciving_spoofer.exe --clean
+acciving_spoofer.exe --reapply
 ```
 
-Доступные компоненты: `guids, mac, volume, disk, pci, monitor, cpu`.
-Требуются права администратора (кроме `--dry-run` и просмотра статуса).
+Требуются права администратора (кроме `--dry-run`, `--verify`, `--snapshot`, `--list-snapshots`).
 
-Бэкап оригиналов: `C:\ProgramData\hwid_spoofer_backup.json`. После сохранения файлу выставляется ACL только для `SYSTEM` и `Administrators`. После полного `--restore` бэкап удаляется. Старый бэкап от v2 автоматически дополняется новыми разделами при первом запуске v3.
+## Чего пока нет (kernel pack)
 
-Часть изменений вступает в силу после перезапуска `winmgmt`/системы: `ComputerName`, `Disk`, `EDID`, `PCI`. `CPU`-строки живут в вольной ветке `HARDWARE` и сбрасываются после перезагрузки — запусти Spoof ещё раз после ребута.
+Живой spoof требует драйвера ядра или EFI-модуля, в v4 не реализовано (в меню помечено `soon`: `B` / `U` / `T`):
 
-## Что остаётся kernel pack (в user-mode недоступно)
-
-Живой spoof этих идентификаторов требует драйвера ядра или EFI-модуля, поэтому в v3 они не реализованы:
-
-- SMBIOS: UUID системы, серийники BIOS / платы / памяти, OEM strings (WMI и `GetSystemFirmwareTable` читают таблицу из ядра/прошивки)
-- GPU UUID адаптера (D3DKMT) и TPM EK / endorsement key
-- Серийники дисков на уровне железа (NVMe / SSD / HDD) и номер физического диска `\\.\PhysicalDriveN`
-
-В интерфейсе они помечены `soon` (`B` / `U` / `T`).
+- SMBIOS: UUID системы, серийники BIOS / платы / памяти, OEM strings
+- GPU UUID адаптера (D3DKMT) и TPM EK
+- Железные серийники дисков (NVMe / SSD / HDD) и номер `PhysicalDriveN`
 
 ## Сборка
 
 ```powershell
 py -m pip install pyinstaller
 
+py -m PyInstaller --onefile --console --name acciving_spoofer acciving_spoofer.py
 py -m PyInstaller --onefile --console --name hwid_spoofer hwid_spoofer.py
-py -m PyInstaller --onefile --console --name acciving_spoofer hwid_tui.py
 ```
 
-Готовые файлы: `dist\hwid_spoofer.exe` и `dist\acciving_spoofer.exe`. В CI на тег `v*` оба файла собираются и прикрепляются к GitHub Release.
+Модули: `hwid_spoofer.py` (движок), `acciving_history.py` (история/дифф/аномалии/генеалогия/DNA), `acciving_ops.py` (профили, инструменты, storage extras), `hwid_tui.py` (меню + анимация), `acciving_spoofer.py` (единая точка входа), `acciving_logo.py` (ASCII-логотип).
