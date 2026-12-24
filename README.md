@@ -17,10 +17,10 @@ User-mode HWID toolkit + диагностика для Windows 10/11: меняе
 Всё в одном меню «What are we spoofing?»:
 
 ```
- 1  EAC ban      5  Custom        9  Tools       13  SysInfo     17  CheckBase
- 2  Steam        6  Verify       10  Profiles    14  Processes    0  Exit
- 3  HWID         7  History      11  Health      15  Network
- 4  Privacy      8  Devices      12  Card        16  Baseline
+ 1  EAC ban     5  Custom      9  Tools      13 SysInfo    17 CheckBase
+ 2  Steam       6  Verify     10  Profiles   14 Processes  18 ALL-IN
+ 3  HWID        7  History    11  Health     15 Network    19 Kernel
+ 4  Privacy     8  Devices    12  Card       16 Baseline    0  Exit
 ```
 
 Пункты `1-5` выбирают пресет и открывают экран компонентов/действий; `6-17` — функции: Verify (отчёт), History (Ghost History/Diff/Baseline), Devices (DNA/генеалогия/аномалии/Health/ExportDNA/SysInfo/Processes/Network/Autostart/Dossier), Tools (Cleaner, DeepSweep, RestorePt, Export/Import backup, Persist, Storage extras, Update, Card, Matrix, Anim, Theme, Adapters, PANIC), Profiles (Save/Apply/List/NewID/Delete), Health, Card, SysInfo, Processes (детект запущенных античитов/игр), Network (адаптеры+IP), Baseline (закрепить снимок) и CheckBase (дифф текущего состояния с baseline). Проверка античит-процессов также автоматически предупреждает перед Spoof.
@@ -68,7 +68,9 @@ User-mode HWID toolkit + диагностика для Windows 10/11: меняе
 - **Processes** — аудит запущенных процессов (античиты: EAC/BattlEye/Vanguard/FACEIT/…; игры; Steam) с предупреждением перед Spoof.
 - **SysInfo / Network / Autostart** — сводка по ПК (OS/CPU/RAM/GPU/uptime/Secure Boot/TPM), адаптеры и IPv4, аудит автозагрузки (Run/RunOnce + не-Microsoft задачи).
 - **DeepSweep** — глубокая чистка: MRU реестра Explorer, корзина, ARP-кэш, журнал USN, temp/prefetch/Steam.
-- **Dossier** — полный HTML-отчёт: идентификаторы, аномалии, integrity score, Hardware DNA.
+- **18 ALL-IN** — «спуфать всё»: грузит kernel pack, применяет все компоненты (GUIDs, MAC, volume, disk, PCI/GPU, EDID, CPU), storage extras (SCSI Enum + Volume GUID), освежает сеть (DNS/ARP/NetBIOS, hostname меняется в guids), чистит кэш Steam, сохраняет профиль `last` и снимки истории; на экране — крутая «командная буря» с кучей строк `acciving --...`.
+- **19 Kernel** — kernel pack: Status (пинг драйвера, состояние хука/фильтров), Install (загрузка драйвера), Uninstall, TestSign (`bcdedit testsigning on`), Verify (живой SMBIOS через `GetSystemFirmwareTable` + `Win32_DiskDrive` serial).
+- Boot-анимация идёт хаотичными шагами: `+3% → +7% → +4% → +9% → +12% → +5% → +8% → +6% → +11% → +4% → +13% → +7% → +3% → +8%` (сумма 100), ~3.7 с.
 
 ### CLI
 
@@ -87,13 +89,19 @@ acciving_spoofer.exe --reapply
 
 Требуются права администратора (кроме `--dry-run`, `--verify`, `--snapshot`, `--list-snapshots`).
 
-## Чего пока нет (kernel pack)
+## Чего пока нет (kernel pack — v6)
 
-Живой spoof требует драйвера ядра или EFI-модуля, в v4 не реализовано (в меню помечено `soon`: `B` / `U` / `T`):
+Kernel pack v6 (пункт меню **19 Kernel**, драйвер `driver/acciving_kernel.c`, собирается WDK в CI и вшивается в exe) умеет:
 
-- SMBIOS: UUID системы, серийники BIOS / платы / памяти, OEM strings
+- **SMBIOS live** — inline-хук `ZwQuerySystemInformation(SystemFirmwareTableInformation)`: подменяет UUID, серийники/asset tag/part number системы, платы, корпуса, процессора, памяти и OEM strings в таблице, которую отдают `GetSystemFirmwareTable` / `RSMB`.
+- **Серийники дисков** — динамический upper-фильтр на `\Device\HarddiskN\DRN`, переписывает serial в `STORAGE_DEVICE_DESCRIPTOR` на `IOCTL_STORAGE_QUERY_PROPERTY` (то, что читает `Win32_DiskDrive.SerialNumber`).
+
+Загрузка: `Kernel → TestSign` (`bcdedit /set testsigning on`, Secure Boot выкл., перезагрузка) → `Kernel → Install` (или `18 ALL-IN` грузит драйвер сам). Драйвер не подписан; при включённом HVCI (Memory Integrity) SMBIOS-хук не ставится (драйвер сам это покажет в Status, reason 2), фильтр дисков работает. `Kernel → Verify` показывает живой `GetSystemFirmwareTable` UUID/серийники и `Win32_DiskDrive.SerialNumber`.
+
+Пока не реализовано (нужны vendor-хуки D3DKMT/TPM-стека, не делалось):
+
 - GPU UUID адаптера (D3DKMT) и TPM EK
-- Железные серийники дисков (NVMe / SSD / HDD) и номер `PhysicalDriveN`
+- Номер физического диска `\\.\PhysicalDriveN`
 
 ## Сборка
 
