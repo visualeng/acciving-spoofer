@@ -19,6 +19,21 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Install WDK (if missing)
+        shell: pwsh
+        run: |
+          $km = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.*\km\wdm.h" -ErrorAction SilentlyContinue
+          if (-not $km) {
+            Write-Host "WDK km headers missing, installing WDK..."
+            $out = Join-Path $env:TEMP "wdksetup.exe"
+            Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2324617" -OutFile $out
+            Start-Process -FilePath $out -ArgumentList "/features","+","/quiet" -Wait
+            Start-Sleep -Seconds 10
+          } else {
+            Write-Host "WDK km headers already present"
+          }
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.*\km\wdm.h" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+
       - name: Build kernel driver (WDK)
         run: cmd /c driver\build.cmd
 
