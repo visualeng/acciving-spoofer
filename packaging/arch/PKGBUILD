@@ -1,0 +1,24 @@
+# Maintainer: visualeng
+pkgname=acciving-spoofer
+pkgver=7.0.0
+pkgrel=1
+pkgdesc="Acciving Spoofer — Linux HWID toolkit / diagnostics (Arch Linux, CachyOS)"
+arch=('any')
+url="https://github.com/visualeng/acciving-spoofer"
+license=('MIT')
+depends=('python')
+optdepends=('systemd' 'iproute2' 'util-linux' 'lsblk')
+source=("acciving-spoofer-$pkgver.tar.gz::https://github.com/visualeng/acciving-spoofer/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  install -d "$pkgdir/usr/lib/acciving-spoofer" "$pkgdir/usr/bin"
+  for f in acciving_spoofer.py acciving_linux.py acciving_linux_tui.py acciving_linux_entry.py acciving_logo.py; do
+    install -Dm644 "$srcdir/acciving-spoofer-$pkgver/$f" "$pkgdir/usr/lib/acciving-spoofer/$f"
+  done
+  cat > "$pkgdir/usr/bin/acciving-spoofer" <<'EOF'
+#!/bin/sh
+exec python3 /usr/lib/acciving-spoofer/acciving_spoofer.py "$@"
+EOF
+  chmod 755 "$pkgdir/usr/bin/acciving-spoofer"
+}
