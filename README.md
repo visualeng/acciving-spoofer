@@ -107,7 +107,7 @@ Kernel pack v6 (пункт меню **19 Kernel**, драйвер `driver/accivi
 
 ```powershell
 py -m pip install pyinstaller
-py -m PyInstaller --onefile --console --name acciving_spoofer acciving_spoofer.py
+py -m PyInstaller --onefile --console --icon acciving.ico --name acciving_spoofer --add-data "dist\acciving_kernel.sys;." acciving_spoofer.py
 ```
 
 Один exe `dist\acciving_spoofer.exe`: меню и CLI (`--restore`, `--only`, `--dry-run`, `--verify`, `--snapshot`, `--reapply` и т.д.). В CI на тег `v*` он собирается и прикрепляется к GitHub Release.
