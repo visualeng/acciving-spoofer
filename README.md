@@ -89,6 +89,41 @@ acciving_spoofer.exe --reapply
 
 Требуются права администратора (кроме `--dry-run`, `--verify`, `--snapshot`, `--list-snapshots`).
 
+## Linux (Arch Linux / CachyOS)
+
+Начиная с v7.0.0 есть Linux-версия на том же движке TUI (минималистичный дизайн, крупный ASCII-логотип, градиенты, хаотичная boot-анимация).
+
+Установка:
+
+```bash
+# 1) готовый бинарник из релиза
+chmod +x acciving_spoofer_linux
+sudo ./acciving_spoofer_linux
+
+# 2) из AUR-подобного PKGBUILD (Arch / CachyOS)
+cd packaging/arch && makepkg -si
+# затем
+sudo acciving-spoofer
+```
+
+CLI: `acciving-spoofer --only machineid,hostname,mac,dmi,cpu`, `--restore`, `--dry-run`, `--verify`, `--snapshot [label]`, `--list-snapshots`, `--clean`, `--panic`.
+
+Что спуфится (нужен root / sudo):
+
+| Компонент | Как |
+|-----------|-----|
+| `machineid` | `/etc/machine-id` + `/var/lib/dbus/machine-id` |
+| `hostname` | `/etc/hostname`, live hostname (`hostnamectl`/`hostname`), запись `127.0.1.1` в `/etc/hosts` |
+| `mac` | физические NIC: `ip link set address` + постоянные systemd `.link` файлы в `/etc/systemd/network/99-acciving-*.link` |
+| `dmi` | `/sys/class/dmi/id/*` (product_uuid, serials, board/system/bios, sku, family): фейковые файлы + `mount --bind` поверх sysfs + systemd unit `acciving-dmi.service` для автоподнятия после ребута |
+| `cpu` | подмена `model name` в `/proc/cpuinfo` через bind-mount (в том же unit) |
+
+Данные: `/var/lib/acciving` (root) или `~/.local/share/acciving`: `backup.json`, `history.db` (SQLite), `reports/` (verify, diff HTML/JSON, DNA HTML, dossier, passport), `profiles/`.
+
+Инструменты в меню: FULL (всё сразу), Restore, Verify, History (снимки, таймлайн, diff, экспорт, аномалии), Devices (DNA-карта, генеалогия, аномалии, health, экспорт DNA), Tools (Verify, Cleaner — истории shell + Steam-логи + DNS-кэш, HWID Card, Dossier HTML, Matrix FX, Anim), Profiles.
+
+Чего нет на Linux: железные серийники дисков (NVMe/SATA/udev), `dmidecode` (читает raw DMI-таблицу мимо sysfs), TPM, GPU UUID — это уровень ядра/прошивки; тут только user-mode + bind-mount overrides.
+
 ## Чего пока нет (kernel pack — v6)
 
 Kernel pack v6 (пункт меню **19 Kernel**, драйвер `driver/acciving_kernel.c`, собирается WDK в CI и вшивается в exe) умеет:
