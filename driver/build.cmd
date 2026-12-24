@@ -16,17 +16,23 @@ if errorlevel 1 exit /b 1
 
 set "WDKROOT=%ProgramFiles(x86)%\Windows Kits\10"
 set "WINC="
-for /d %%d in ("%WDKROOT%\Include\10.*") do set "WINC=%%~fd"
+for /d %%d in ("%WDKROOT%\Include\10.*") do (
+  if exist "%%~fd\km\wdm.h" set "WINC=%%~fd"
+)
 set "WLIB="
-for /d %%d in ("%WDKROOT%\Lib\10.*") do set "WLIB=%%~fd"
+for /d %%d in ("%WDKROOT%\Lib\10.*") do (
+  if exist "%%~fd\km\x64\ntoskrnl.lib" set "WLIB=%%~fd"
+)
 echo WDK include: %WINC%
 echo WDK lib:     %WLIB%
-if not exist "%WINC%\km\wdm.h" (
-  echo ERROR: WDK km headers not found
+if not defined WINC (
+  echo ERROR: WDK km headers not found; dirs:
+  dir /b "%WDKROOT%\Include" 2>nul
   exit /b 1
 )
-if not exist "%WLIB%\km\x64\ntoskrnl.lib" (
-  echo ERROR: WDK km x64 libs not found
+if not defined WLIB (
+  echo ERROR: WDK km x64 libs not found; dirs:
+  dir /b "%WDKROOT%\Lib" 2>nul
   exit /b 1
 )
 if not exist "..\dist" mkdir "..\dist"
