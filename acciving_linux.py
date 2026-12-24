@@ -19,13 +19,12 @@ import zlib
 import acciving_rng as secrets
 import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import uuid
 from datetime import datetime
 
-VERSION = "7.1.1"
+VERSION = "7.1.2"
 
 DMI_DIR = "/sys/class/dmi/id"
 DMI_FIELDS = [
@@ -82,7 +81,7 @@ REPORTS_DIR = os.path.join(DATA_DIR, "reports")
 PROFILES_DIR = os.path.join(DATA_DIR, "profiles")
 BACKUP_PATH = os.path.join(DATA_DIR, "backup.json")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
-DB_PATH = os.path.join(DATA_DIR, "history.db")
+DB_PATH = os.path.join(DATA_DIR, "history.json")
 FAKE_DMI_DIR = os.path.join(DATA_DIR, "fake_dmi")
 FAKE_CPUINFO = os.path.join(DATA_DIR, "fake_cpuinfo")
 UNIT_PATH = "/etc/systemd/system/acciving-dmi.service"
@@ -759,45 +758,55 @@ def restore(components=None, log=print):
 
 # ---------------------------------------------------------------- history / diff / anomalies
 
-def _db():
+def _db_load():
+    try:
+        with open(DB_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data.setdefault("next_snapshot_id", 1)
+    data.setdefault("snapshots", [])
+    return data
+
+
+def _db_save(db):
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    con = sqlite3.connect(DB_PATH)
-    con.execute("CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, label TEXT, data TEXT)")
-    con.execute("CREATE TABLE IF NOT EXISTS comparisons(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, a_id INTEGER, b_id INTEGER, summary TEXT)")
-    return con
+    tmp = DB_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(db, f, ensure_ascii=False)
+    os.replace(tmp, DB_PATH)
 
 
 def take_snapshot(label="manual", data=None):
     if data is None:
         data = collect_snapshot()
     ts = data.get("collected_at") or datetime.now().isoformat(timespec="seconds")
-    con = _db()
-    try:
-        cur = con.execute("INSERT INTO snapshots(ts, label, data) VALUES (?,?,?)", (ts, label, json.dumps(data, ensure_ascii=False)))
-        con.commit()
-        return cur.lastrowid
-    finally:
-        con.close()
+    db = _db_load()
+    sid = int(db["next_snapshot_id"])
+    db["next_snapshot_id"] = sid + 1
+    db["snapshots"].append({"id": sid, "ts": ts, "label": label, "data": data})
+    _db_save(db)
+    return sid
 
 
 def list_snapshots():
-    con = _db()
-    try:
-        rows = con.execute("SELECT id, ts, label, length(data) FROM snapshots ORDER BY id").fetchall()
-        return [{"id": r[0], "ts": r[1], "label": r[2], "size": r[3]} for r in rows]
-    finally:
-        con.close()
+    db = _db_load()
+    return [{"id": s.get("id"), "ts": s.get("ts"), "label": s.get("label"),
+             "size": len(json.dumps(s.get("data"), ensure_ascii=False))}
+            for s in sorted(db["snapshots"], key=lambda x: x.get("id", 0))]
 
 
 def get_snapshot(sid):
-    con = _db()
     try:
-        row = con.execute("SELECT data FROM snapshots WHERE id=?", (int(sid),)).fetchone()
-        return json.loads(row[0]) if row else None
-    except (ValueError, sqlite3.Error):
+        sid = int(sid)
+    except (TypeError, ValueError):
         return None
-    finally:
-        con.close()
+    for s in _db_load()["snapshots"]:
+        if s.get("id") == sid:
+            return s.get("data")
+    return None
 
 
 def flatten(obj, prefix=""):
