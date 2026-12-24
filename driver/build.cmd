@@ -15,16 +15,6 @@ call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul
 if errorlevel 1 exit /b 1
 
 set "WDKROOT=%ProgramFiles(x86)%\Windows Kits\10"
-echo DEBUG WDK root:
-dir /b "%WDKROOT%" 2>nul
-echo DEBUG Include:
-dir /b "%WDKROOT%\Include" 2>nul
-echo DEBUG Include\10.0.26100.0:
-dir /b "%WDKROOT%\Include\10.0.26100.0" 2>nul
-echo DEBUG search wdm.h:
-where /r "%WDKROOT%" wdm.h 2>nul
-echo DEBUG search ntoskrnl.lib:
-where /r "%WDKROOT%" ntoskrnl.lib 2>nul
 set "WINC="
 for /d %%d in ("%WDKROOT%\Include\10.*") do (
   if exist "%%~fd\km\wdm.h" set "WINC=%%~fd"
