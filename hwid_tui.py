@@ -17,6 +17,12 @@ try:
 except Exception:
     acciving_logo = None
 
+try:
+    import acciving_ops as _ops_ver
+    VERSION = _ops_ver.VERSION
+except Exception:
+    VERSION = "6.1.0"
+
 W = 76
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -108,6 +114,55 @@ def gradient(text, colors=None):
     for i, ch in enumerate(text):
         r, g, b = colors[i % len(colors)]
         parts.append(f"{_fg(r, g, b)}{ch}")
+    return "".join(parts) + RESET
+
+
+def _lerp_color(t, colors=None):
+    colors = colors or GRADIENT
+    if t < 0:
+        t = 0.0
+    if t > 1:
+        t = 1.0
+    pos = t * (len(colors) - 1)
+    a = int(pos)
+    b = min(len(colors) - 1, a + 1)
+    f = pos - a
+    ca, cb = colors[a], colors[b]
+    return (
+        int(ca[0] + (cb[0] - ca[0]) * f),
+        int(ca[1] + (cb[1] - ca[1]) * f),
+        int(ca[2] + (cb[2] - ca[2]) * f),
+    )
+
+
+def smooth_gradient(text, colors=None):
+    """Smooth gradient across the whole string (start -> end of palette)."""
+    if not COLORS_ON:
+        return text
+    n = len(text)
+    if n == 0:
+        return ""
+    parts = []
+    for i, ch in enumerate(text):
+        r, g, b = _lerp_color(i / max(1, n - 1), colors)
+        parts.append(f"{_fg(r, g, b)}{ch}")
+    return "".join(parts) + RESET
+
+
+def gradient_rule(width=64, colors=None):
+    return smooth_gradient("─" * width, colors)
+
+
+def gradient_bar(fill, width, colors=None):
+    if not COLORS_ON:
+        return "█" * fill + "░" * (width - fill)
+    parts = []
+    for i in range(width):
+        if i < fill:
+            r, g, b = _lerp_color(i / max(1, width - 1), colors)
+            parts.append(f"{_fg(r, g, b)}█")
+        else:
+            parts.append(C["dim"] + "░")
     return "".join(parts) + RESET
 
 
@@ -292,9 +347,7 @@ def box(title, rows, color="cyan"):
 
 
 def _brand():
-    if COLORS_ON:
-        return gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v6.0", "cyan")
-    return "ACCIVING SPOOFER  v6.0"
+    return smooth_gradient(f"ACCIVING SPOOFER  v{VERSION}")
 
 
 def _format_backup_time(backup):
@@ -387,15 +440,18 @@ def _render_panel(state, right, hint):
 
 
 def _render_menu(state, title, items, hint, menu_screen=False, two_col=True):
-    right = [_brand(), _status_line_min(state), "", paint(title.upper(), "cyan", True), ""] + _menu_rows(items)
+    right = [
+        _brand(), _status_line_min(state), gradient_rule(64), "",
+        smooth_gradient(title.upper()), "",
+    ] + _menu_rows(items)
     _render_panel(state, right, hint)
 
 
 def _render_main(state, hint):
     right = (
-        [_brand(), _status_line_min(state), "", paint("COMPONENTS", "cyan", True)]
+        [_brand(), _status_line_min(state), gradient_rule(64), "", smooth_gradient("COMPONENTS")]
         + _component_rows(state)
-        + ["", paint("ACTIONS", "cyan", True)]
+        + ["", smooth_gradient("ACTIONS")]
         + _menu_rows(MAIN_ACTIONS)
     )
     _render_panel(state, right, hint)
@@ -403,7 +459,7 @@ def _render_main(state, hint):
 
 def _render_screen(state, lines, hint="press enter..."):
     _clear()
-    out = ["  " + _brand(), "  " + _status_line_min(state), "  " + paint("─" * 64, "dim"), ""]
+    out = ["  " + _brand(), "  " + _status_line_min(state), "  " + gradient_rule(64), ""]
     for line in lines:
         out.append("  " + colorize(line))
     out.append("")
@@ -426,9 +482,12 @@ def colorize(line):
 
 
 def show_lines(lines):
+    rule = gradient_rule(64)
     print()
+    print("  " + rule)
     for line in lines:
         print("  " + colorize(line))
+    print("  " + rule)
     print()
     try:
         input("  " + paint("press enter...", "dim"))
@@ -540,7 +599,7 @@ def boot_animation():
             for r in _logo_frame(reveal, pct):
                 sys.stdout.write(r + "\n")
             fill = int(bar_w * p)
-            bar = paint("█" * fill, "cyan") + paint("░" * (bar_w - fill), "dim")
+            bar = gradient_bar(fill, bar_w)
             sys.stdout.write(
                 "\n   " + bar + paint(f"  {pct:3d}%", "white")
                 + paint(f" (+{delta}%)", "dim")
@@ -717,7 +776,7 @@ def command_storm(real_lines):
             shown.append(item)
             if i % 2 == 1 or i == len(stream) - 1:
                 view = shown[-view_rows:]
-                out = ["  " + paint("ACCIVING // SPOOF EVERYTHING // executing...", "cyan", True), ""]
+                out = ["  " + smooth_gradient("ACCIVING // SPOOF EVERYTHING // executing..."), ""]
                 for kind, text in view:
                     if kind == "cmd":
                         out.append("  " + paint(text, "sky"))
@@ -1073,7 +1132,7 @@ def main():
 
     if os.name == "nt":
         try:
-            ctypes.windll.kernel32.SetConsoleTitleW("Acciving Spoofer v6.0.0")
+            ctypes.windll.kernel32.SetConsoleTitleW(f"Acciving Spoofer v{VERSION}")
         except Exception:
             pass
 
