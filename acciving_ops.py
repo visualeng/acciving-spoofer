@@ -289,10 +289,12 @@ def apply_profile(name, log=print):
 
 def reapply():
     lines = []
-    ok = apply_profile("last", log=lines.append)
+    cfg = load_config()
+    name = cfg.get("last_profile") or "last"
+    ok = apply_profile(name, log=lines.append)
     try:
         with open(os.path.join(DATA_DIR, "reapply.log"), "a", encoding="utf-8") as f:
-            f.write(f"\n=== {datetime.now().isoformat(timespec='seconds')} reapply ok={ok} ===\n")
+            f.write(f"\n=== {datetime.now().isoformat(timespec='seconds')} reapply[{name}] ok={ok} ===\n")
             f.write("\n".join(lines) + "\n")
     except OSError:
         pass
@@ -320,7 +322,8 @@ def install_persistence(log=print):
     if not hw.is_admin():
         log("[!] нужны права администратора")
         return False
-    if not load_profile("last"):
+    prof = load_config().get("last_profile") or "last"
+    if not load_profile(prof):
         log("[!] нет профиля last — сначала сделай Spoof (он сохраняет текущую идентичность)")
         return False
     cmd = persistence_command()
@@ -879,4 +882,133 @@ def restore_storage_extras(log=print):
             ok = False
     backup["volume_guid"] = []
     _save_storage_backup(backup)
+    return ok
+
+
+# ---------------------------------------------------------------- fun / extra tools
+
+_CODENAME_A = ["GHOST", "PHANTOM", "VIPER", "CIPHER", "NOMAD", "ONYX", "RAVEN", "ECHO", "TITAN", "KRAKEN", "SHADE", "FLUX"]
+_CODENAME_B = ["ZERO", "VOID", "PULSE", "CORE", "WOLF", "HAWK", "DRIFT", "NOVA", "STORM", "FANG"]
+
+
+def codename():
+    import secrets as _s
+    return f"{_s.choice(_CODENAME_A)}-{_s.choice(_CODENAME_B)}-{_s.token_hex(2).upper()}"
+
+
+def _card_line(label, value, width=50):
+    s = str(value) if value not in (None, "") else "-"
+    if len(s) > width:
+        s = s[:width - 3] + "..."
+    return f"{label:<12}{s}"
+
+
+def hwid_card(log=print):
+    """Стилизованный HWID-паспорт: ASCII-карта + barcode, сохраняется в reports."""
+    try:
+        import acciving_history as hist
+        snap = hist.collect_snapshot()
+    except Exception as e:
+        log(f"[!] не удалось собрать данные: {e}")
+        return []
+    reg = snap.get("registry") or {}
+    system = snap.get("system") or {}
+    bios = snap.get("bios") or {}
+    board = snap.get("baseboard") or {}
+    cpu = (snap.get("cpu") or [{}])[0]
+    gpu = (snap.get("gpu") or [{}])[0]
+    disk = (snap.get("disks") or [{}])[0]
+    net = [a for a in (snap.get("network") or []) if a.get("MacAddress")]
+    mon = (snap.get("monitors") or [{}])[0]
+    vol = (snap.get("volumes") or {}).get("C") or {}
+    code = codename()
+    inner = 70
+    seed = str(reg.get("MachineGuid") or "") + str(system.get("UUID") or "") + code
+    bars = "".join("#" if (ord(ch) + i * 7) % 3 else " " for i, ch in enumerate(seed[:36]))
+    content = [
+        ("ACCIVING SPOOFER  ·  HARDWARE PASSPORT", True),
+        (f"codename: {code:<22} issued: {datetime.now().strftime('%d.%m.%Y %H:%M')}", False),
+        ("", False),
+        (_card_line("HOST", reg.get("ComputerName")), False),
+        (_card_line("MachineGuid", reg.get("MachineGuid")), False),
+        (_card_line("ProductId", reg.get("ProductId")), False),
+        (_card_line("SMBIOS UUID", system.get("UUID")), False),
+        (_card_line("SYSTEM", f"{system.get('Vendor')} / {system.get('Name')}"), False),
+        (_card_line("BIOS", f"{bios.get('Manufacturer')} {bios.get('SMBIOSBIOSVersion')} / {bios.get('SerialNumber')}"), False),
+        (_card_line("BASEBOARD", f"{board.get('Manufacturer')} {board.get('Product')} / {board.get('SerialNumber')}"), False),
+        (_card_line("CPU", cpu.get("Name")), False),
+        (_card_line("GPU", f"{gpu.get('Name')} / {(gpu.get('PNPDeviceID') or '')[:28]}"), False),
+        (_card_line("DISK 0", f"{disk.get('Model')} / {disk.get('SerialNumber')}"), False),
+        (_card_line("MONITOR", mon.get("summary")), False),
+        (_card_line("NIC", f"{net[0].get('MacAddress')} / {net[0].get('Name')}" if net else "-"), False),
+        (_card_line("VOLUME C:", vol.get("serial")), False),
+        (_card_line("TPM", "present" if isinstance(snap.get("tpm"), dict) and snap["tpm"].get("TpmPresent") else "-"), False),
+        ("", False),
+        (f"///  {bars}  ///", False),
+    ]
+    top = "+" + "-" * inner + "+"
+    lines = [top]
+    for text, bold in content:
+        lines.append("| " + text.ljust(inner - 2) + " |")
+    lines.append(top)
+    _ensure_dirs()
+    path = os.path.join(REPORTS_DIR, f"passport_{code}.txt")
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        lines.append(f"[+] сохранено: {path}")
+    except OSError as e:
+        lines.append(f"[!] не сохранено: {e}")
+    for line in lines:
+        log(line)
+    return lines
+
+
+def new_identity(components, restart=True, profile_name=None, log=print):
+    """Новая идентичность с кодовым именем: spoof + сохранение профиля под codename."""
+    comps = list(components or [])
+    if not comps:
+        log("[!] no components selected")
+        return False, None
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False, None
+    code = profile_name or codename()
+    log(f"[i] new identity: {code}")
+    ok = hw.spoof(comps, restart=restart, log=log)
+    if ok:
+        save_profile(code, comps, log=log)
+    return ok, code
+
+
+def panic(log=print):
+    """Полный откат: storage extras -> backup restore -> persistence off -> cleaner."""
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    ok = True
+    log("[i] PANIC: restoring storage extras...")
+    try:
+        restore_storage_extras(log=log)
+    except Exception as e:
+        log(f"[!] storage restore: {e}")
+        ok = False
+    log("[i] PANIC: restoring backup...")
+    try:
+        res = hw.restore(list(hw.COMPONENTS), restart=True, log=log)
+        ok = ok and res
+    except Exception as e:
+        log(f"[!] restore: {e}")
+        ok = False
+    log("[i] PANIC: removing persistence...")
+    try:
+        remove_persistence(log=log)
+    except Exception as e:
+        log(f"[!] persistence: {e}")
+    log("[i] PANIC: cleaning traces...")
+    try:
+        clean_traces(log=log, steam=True)
+    except Exception as e:
+        log(f"[!] cleaner: {e}")
+    log("[i] PANIC complete." if ok else "[!] PANIC finished with errors.")
     return ok
