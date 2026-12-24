@@ -19,20 +19,27 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Build kernel driver (WDK)
+        run: cmd /c driver\build.cmd
+
       - name: Install PyInstaller
         run: py -m pip install --upgrade pyinstaller
 
-      - name: Build Acciving Spoofer (single exe, TUI + CLI)
-        run: py -m PyInstaller --noconfirm --onefile --console --name acciving_spoofer acciving_spoofer.py
+      - name: Build Acciving Spoofer (single exe, TUI + CLI + kernel driver bundled)
+        run: py -m PyInstaller --noconfirm --onefile --console --name acciving_spoofer --add-data "dist\acciving_kernel.sys;." acciving_spoofer.py
 
-      - name: Upload artifact
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: acciving-spoofer
-          path: dist/acciving_spoofer.exe
+          path: |
+            dist/acciving_spoofer.exe
+            dist/acciving_kernel.sys
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/acciving_spoofer.exe
+          files: |
+            dist/acciving_spoofer.exe
+            dist/acciving_kernel.sys
