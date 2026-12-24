@@ -25,6 +25,9 @@ CLI_EXACT = {
 
 
 def main():
+    if sys.platform.startswith("linux"):
+        import acciving_linux_entry
+        return acciving_linux_entry.main()
     argv = sys.argv[1:]
     is_cli = bool(argv) and (argv[0] in CLI_EXACT or argv[0].startswith("--only="))
     if not is_cli:
