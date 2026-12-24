@@ -484,6 +484,66 @@ def anomaly_lines(findings):
     return lines
 
 
+def health_score(findings=None):
+    findings = anomaly_scan() if findings is None else findings
+    penalty = {"high": 20, "warn": 8, "info": 2}
+    score = 100
+    for f in findings:
+        if f.get("title") == "No anomalies":
+            continue
+        score -= penalty.get(f.get("severity"), 2)
+    return max(0, min(100, score))
+
+
+def health_lines():
+    findings = anomaly_scan()
+    score = health_score(findings)
+    filled = round(score / 5)
+    bar = "█" * filled + "░" * (20 - filled)
+    real = [f for f in findings if f.get("title") != "No anomalies"]
+    lines = [f"[i] integrity score: {score}/100  [{bar}]",
+             f"[i] findings: {len(real)}"]
+    lines.extend(anomaly_lines(findings))
+    return lines
+
+
+def export_dna_html(sid=None, path=None):
+    snaps = list_snapshots()
+    if sid is None:
+        if not snaps:
+            return None
+        sid = snaps[-1]["id"]
+    snap = get_snapshot(sid)
+    if not snap:
+        return None
+    nodes = dna_tree(snap)
+    ops._ensure_dirs()
+    if path is None:
+        path = os.path.join(ops.REPORTS_DIR, f"dna_{sid}.html")
+    rows = []
+    for idx, (depth, label, detail, status) in enumerate(nodes, 1):
+        prefix = ("&nbsp;&nbsp;" * max(0, depth - 1)) + ("└─ " if depth else "")
+        color = "#f87171" if status == "problem" else "#e4e4e7"
+        rows.append(
+            f"<div style='color:{color}'>{idx:>2}. {prefix}{html.escape(str(label))}"
+            f" <span style='color:#71717a'>— {html.escape(str(detail))}</span></div>"
+        )
+    doc = (
+        "<!doctype html><html><head><meta charset='utf-8'><title>Acciving DNA</title><style>"
+        "body{background:#0b0b0f;color:#e4e4e7;font-family:Consolas,monospace;padding:24px;font-size:13px}"
+        "h1{font-size:18px;color:#2dd4bf}</style></head><body>"
+        f"<h1>Acciving Spoofer — Hardware DNA · snapshot #{sid}</h1>"
+        f"<p style='color:#71717a'>{html.escape(str(snap.get('collected_at')))}</p>"
+        + "".join(rows) + "</body></html>"
+    )
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(doc)
+        return path
+    except OSError:
+        return None
+
+
 # ---------------------------------------------------------------- genealogy
 
 def device_genealogy():
