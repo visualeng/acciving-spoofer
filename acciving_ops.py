@@ -1,0 +1,882 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Acciving Ops: profiles, persistence, cleaner, verify, restore points, updates, storage extras."""
+
+import base64
+import ctypes
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import uuid
+import winreg
+from datetime import datetime
+
+import hwid_spoofer as hw
+
+APP_NAME = "Acciving"
+VERSION = "4.0.0"
+REPO = "visualeng/acciving-spoofer"
+TASK_NAME = "AccivingSpooferReapply"
+HKLM = winreg.HKEY_LOCAL_MACHINE
+WOW = winreg.KEY_WOW64_64KEY
+
+
+def _base_dir():
+    first = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), APP_NAME)
+    try:
+        os.makedirs(first, exist_ok=True)
+        probe = os.path.join(first, ".write_test")
+        with open(probe, "a"):
+            pass
+        os.remove(probe)
+        return first
+    except OSError:
+        second = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), APP_NAME)
+        os.makedirs(second, exist_ok=True)
+        return second
+
+
+DATA_DIR = _base_dir()
+REPORTS_DIR = os.path.join(DATA_DIR, "reports")
+PROFILES_DIR = os.path.join(DATA_DIR, "profiles")
+BACKUPS_DIR = os.path.join(DATA_DIR, "backups")
+CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
+STORAGE_BACKUP = os.path.join(DATA_DIR, "storage_backup.json")
+
+
+def _ensure_dirs():
+    for d in (REPORTS_DIR, PROFILES_DIR, BACKUPS_DIR):
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError:
+            pass
+
+
+def _ps(ps_cmd, timeout=90):
+    try:
+        return subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+             "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " + ps_cmd],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+        )
+    except Exception:
+        return None
+
+
+def _ps_json(ps_cmd, timeout=90):
+    r = _ps(ps_cmd, timeout=timeout)
+    if r is None or r.returncode != 0 or not r.stdout or not r.stdout.strip():
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------- config
+
+def load_config():
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(data):
+    _ensure_dirs()
+    try:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- elevation
+
+def relaunch_as_admin(extra_args=None):
+    if os.name != "nt":
+        return False
+    if getattr(sys, "frozen", False):
+        exe = sys.executable
+        params = sys.argv[1:] + list(extra_args or [])
+    else:
+        exe = sys.executable
+        params = [os.path.abspath(sys.argv[0])] + sys.argv[1:] + list(extra_args or [])
+    try:
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, subprocess.list2cmdline(params), None, 1)
+        return int(rc) > 32
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------- profiles
+
+def _profile_path(name):
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name.strip())
+    if not safe:
+        safe = "profile"
+    return os.path.join(PROFILES_DIR, safe + ".json")
+
+
+def capture_identity(components=None):
+    """Считывает текущие значения из реестра — сырьё для профиля идентичности."""
+    _ensure_dirs()
+    comps = list(components or hw.COMPONENTS.keys())
+    values = {"registry": {}, "mac": {}, "pci": {}, "network_pnp": {}, "edid": {}, "cpu": {}}
+    for path, name in hw.REG_ITEMS:
+        value = hw.reg_get(path, name)
+        if value is not None:
+            values["registry"][f"{path}|{name}"] = value
+    try:
+        for path, _desc, cur in hw.list_net_adapters():
+            if cur:
+                values["mac"][path] = cur
+    except Exception:
+        pass
+    for _v, _i, path in hw._iter_pci_devices():
+        cg = (hw.reg_get(path, "ClassGUID") or "").lower()
+        if cg not in hw.PCI_WHITELIST:
+            continue
+        hwid = hw._reg_get_multi(path, "HardwareID")
+        if not hwid:
+            continue
+        compat = hw._reg_get_multi(path, "CompatibleIDs")
+        values["pci"][path] = {"HardwareID": hwid, "CompatibleIDs": compat}
+    for cpath, pnp in hw._iter_network_connections():
+        values["network_pnp"][cpath] = pnp
+    for path, name, blob in hw._iter_edid_values():
+        values["edid"][f"{path}|{name}"] = base64.b64encode(blob).decode("ascii")
+    for path, name, blob in hw._iter_graphics_cache_values():
+        values["edid"][f"{path}|{name}"] = base64.b64encode(blob).decode("ascii")
+    for path in hw._cpu_instances():
+        for name in ("ProcessorNameString", "Identifier"):
+            value = hw.reg_get(path, name)
+            if value is not None:
+                values["cpu"][f"{path}|{name}"] = value
+    return values
+
+
+def save_profile(name, components=None, log=print):
+    _ensure_dirs()
+    data = {
+        "name": name,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "components": list(components or hw.COMPONENTS.keys()),
+        "values": capture_identity(components),
+    }
+    try:
+        with open(_profile_path(name), "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+    except OSError as e:
+        log(f"[!] профиль не сохранён: {e}")
+        return False
+    log(f"[+] профиль сохранён: {name} ({_profile_path(name)})")
+    cfg = load_config()
+    cfg["last_profile"] = name
+    save_config(cfg)
+    return True
+
+
+def list_profiles():
+    _ensure_dirs()
+    out = []
+    try:
+        for fn in sorted(os.listdir(PROFILES_DIR)):
+            if not fn.endswith(".json"):
+                continue
+            path = os.path.join(PROFILES_DIR, fn)
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                out.append({
+                    "name": data.get("name") or fn[:-5],
+                    "created_at": data.get("created_at") or "?",
+                    "components": data.get("components") or [],
+                })
+            except (OSError, ValueError):
+                continue
+    except OSError:
+        pass
+    return out
+
+
+def load_profile(name):
+    try:
+        with open(_profile_path(name), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def delete_profile(name, log=print):
+    path = _profile_path(name)
+    try:
+        os.remove(path)
+        log(f"[+] профиль удалён: {name}")
+        return True
+    except OSError as e:
+        log(f"[!] профиль не удалён: {e}")
+        return False
+
+
+def apply_profile(name, log=print):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    data = load_profile(name)
+    if not data:
+        log(f"[!] профиль не найден: {name}")
+        return False
+    values = data.get("values") or {}
+    ok = True
+    for key, value in (values.get("registry") or {}).items():
+        path, nm = key.split("|", 1)
+        try:
+            hw.reg_set_auto(path, nm, value, winreg.REG_SZ)
+        except OSError as e:
+            log(f"[!] registry {nm}: {e}")
+            ok = False
+    for path, mac in (values.get("mac") or {}).items():
+        try:
+            hw.set_mac(path, mac)
+        except OSError as e:
+            log(f"[!] mac {path[-4:]}: {e}")
+            ok = False
+    for path, entry in (values.get("pci") or {}).items():
+        try:
+            if entry.get("HardwareID"):
+                hw.reg_set_auto(path, "HardwareID", entry["HardwareID"], winreg.REG_MULTI_SZ)
+            if entry.get("CompatibleIDs"):
+                hw.reg_set_auto(path, "CompatibleIDs", entry["CompatibleIDs"], winreg.REG_MULTI_SZ)
+        except OSError as e:
+            log(f"[!] pci {path[-24:]}: {e}")
+            ok = False
+    for cpath, pnp in (values.get("network_pnp") or {}).items():
+        try:
+            hw.reg_set_auto(cpath, "PnPInstanceId", pnp, winreg.REG_SZ)
+        except OSError as e:
+            log(f"[!] net cache: {e}")
+            ok = False
+    for key, b64 in (values.get("edid") or {}).items():
+        path, nm = key.rsplit("|", 1)
+        try:
+            hw.reg_set_auto(path, nm, base64.b64decode(b64), winreg.REG_BINARY)
+        except OSError as e:
+            log(f"[!] edid {nm}: {e}")
+            ok = False
+    for key, value in (values.get("cpu") or {}).items():
+        path, nm = key.rsplit("|", 1)
+        try:
+            hw.reg_set_auto(path, nm, value, winreg.REG_SZ)
+        except OSError as e:
+            log(f"[!] cpu {nm}: {e}")
+            ok = False
+    if ok:
+        log(f"[+] профиль применён: {data.get('name') or name}")
+    else:
+        log("[!] профиль применён с ошибками")
+    return ok
+
+
+def reapply():
+    lines = []
+    ok = apply_profile("last", log=lines.append)
+    try:
+        with open(os.path.join(DATA_DIR, "reapply.log"), "a", encoding="utf-8") as f:
+            f.write(f"\n=== {datetime.now().isoformat(timespec='seconds')} reapply ok={ok} ===\n")
+            f.write("\n".join(lines) + "\n")
+    except OSError:
+        pass
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------- persistence
+
+def persistence_command():
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" --reapply'
+    entry = os.path.join(os.path.dirname(os.path.abspath(__file__)), "acciving_spoofer.py")
+    return f'"{sys.executable}" "{entry}" --reapply'
+
+
+def persistence_status():
+    try:
+        r = subprocess.run(["schtasks", "/Query", "/TN", TASK_NAME], capture_output=True, text=True, timeout=20)
+        return r.returncode == 0, (r.stdout or r.stderr or "").strip()
+    except Exception:
+        return False, "schtasks failed"
+
+
+def install_persistence(log=print):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    if not load_profile("last"):
+        log("[!] нет профиля last — сначала сделай Spoof (он сохраняет текущую идентичность)")
+        return False
+    cmd = persistence_command()
+    r = subprocess.run(
+        ["schtasks", "/Create", "/TN", TASK_NAME, "/TR", cmd, "/SC", "ONSTART",
+         "/RU", "SYSTEM", "/RL", "HIGHEST", "/F"],
+        capture_output=True, text=True, timeout=30,
+    )
+    if r.returncode == 0:
+        log(f"[+] задача автоповтора создана: {TASK_NAME} (ONSTART, SYSTEM)")
+        log(f"[i] команда: {cmd}")
+        cfg = load_config()
+        cfg["persistence"] = True
+        save_config(cfg)
+        return True
+    log(f"[!] задача не создана: {(r.stderr or r.stdout or '').strip()}")
+    return False
+
+
+def remove_persistence(log=print):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    r = subprocess.run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"], capture_output=True, text=True, timeout=20)
+    if r.returncode == 0:
+        log(f"[+] задача удалена: {TASK_NAME}")
+    else:
+        log(f"[!] задача не удалена: {(r.stderr or r.stdout or '').strip()}")
+    cfg = load_config()
+    cfg["persistence"] = False
+    save_config(cfg)
+    return r.returncode == 0
+
+
+# ---------------------------------------------------------------- verify
+
+def run_verify(log=print):
+    import acciving_history as hist
+    lines = []
+    try:
+        snap = hist.collect_snapshot()
+    except Exception as e:
+        log(f"[!] не удалось собрать конфигурацию: {e}")
+        return False
+    reg = snap.get("registry") or {}
+    bios = snap.get("bios") or {}
+    system = snap.get("system") or {}
+    board = snap.get("baseboard") or {}
+    cpu = (snap.get("cpu") or [{}])[0]
+    hw_cpu = snap.get("hardware_cpu") or {}
+    lines.append(f"[i] host: {reg.get('ComputerName')}")
+    lines.append(f"[i] MachineGuid: {reg.get('MachineGuid')}")
+    lines.append(f"[i] ProductId: {reg.get('ProductId')}")
+    lines.append(f"[i] SMBIOS UUID: {system.get('UUID')}")
+    lines.append(f"[i] system: {system.get('Vendor')} / {system.get('Name')}")
+    lines.append(f"[i] bios: {bios.get('Manufacturer')} / {bios.get('SMBIOSBIOSVersion')} serial={bios.get('SerialNumber')}")
+    lines.append(f"[i] baseboard: {board.get('Manufacturer')} / {board.get('Product')} serial={board.get('SerialNumber')}")
+    lines.append(f"[i] cpu (WMI): {cpu.get('Name')} | (HARDWARE): {hw_cpu.get('ProcessorNameString')}")
+    for mem in (snap.get("memory") or []):
+        lines.append(f"[i] ram {mem.get('DeviceLocator')}: {mem.get('PartNumber')} serial={mem.get('SerialNumber')}")
+    for disk in (snap.get("disks") or []):
+        lines.append(f"[i] disk {disk.get('Index')}: {disk.get('Model')} serial={disk.get('SerialNumber')} pnp={disk.get('PNPDeviceID')}")
+    for g in (snap.get("gpu") or []):
+        lines.append(f"[i] gpu: {g.get('Name')} pnp={g.get('PNPDeviceID')} drv={g.get('DriverVersion')}")
+    for mon in (snap.get("monitors") or []):
+        lines.append(f"[i] monitor: {mon}")
+    for vol, info in (snap.get("volumes") or {}).items():
+        lines.append(f"[i] volume {vol}: serial={info.get('serial')} fs={info.get('fs')}")
+    for a in (snap.get("network") or []):
+        lines.append(f"[i] nic: {a.get('Name')} mac={a.get('MacAddress')} desc={a.get('InterfaceDescription')}")
+    tpm = snap.get("tpm")
+    if isinstance(tpm, dict):
+        lines.append(f"[i] tpm: present={tpm.get('TpmPresent')} ready={tpm.get('TpmReady')}")
+    _ensure_dirs()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = os.path.join(REPORTS_DIR, f"verify_{stamp}.txt")
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        lines.append(f"[+] отчёт сохранён: {path}")
+    except OSError as e:
+        lines.append(f"[!] отчёт не сохранён: {e}")
+    for line in lines:
+        log(line)
+    return True
+
+
+# ---------------------------------------------------------------- cleaner
+
+def _clear_dir(path, patterns=None, recursive=False):
+    files = 0
+    freed = 0
+    if not path or not os.path.isdir(path):
+        return 0, 0
+    try:
+        entries = list(os.scandir(path))
+    except OSError:
+        return 0, 0
+    for entry in entries:
+        try:
+            if entry.is_file(follow_symlinks=False):
+                if patterns and not any(fnmatch.fnmatch(entry.name.lower(), p) for p in patterns):
+                    continue
+                size = entry.stat().st_size
+                os.remove(entry.path)
+                files += 1
+                freed += size
+            elif recursive and entry.is_dir(follow_symlinks=False):
+                for root, _dirs, names in os.walk(entry.path):
+                    for nm in names:
+                        try:
+                            freed += os.path.getsize(os.path.join(root, nm))
+                        except OSError:
+                            pass
+                shutil.rmtree(entry.path, ignore_errors=True)
+                files += 1
+        except OSError:
+            pass
+    return files, freed
+
+
+def _steam_path():
+    for root, path, name in (
+        (winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+    ):
+        try:
+            with winreg.OpenKey(root, path) as k:
+                value = winreg.QueryValueEx(k, name)[0]
+            if value and os.path.isdir(value):
+                return value
+        except OSError:
+            pass
+    return None
+
+
+def clean_steam(log=print):
+    steam = _steam_path()
+    if not steam:
+        log("[i] Steam не найден — чистить нечего")
+        return False
+    total_files = 0
+    total_bytes = 0
+    for rel, patterns, rec in (
+        ("logs", None, False),
+        ("appcache\\httpcache", None, True),
+        ("appcache\\librarycache", None, False),
+        ("config\\htmlcache", None, True),
+    ):
+        f, b = _clear_dir(os.path.join(steam, rel), patterns, rec)
+        total_files += f
+        total_bytes += b
+        log(f"[+] steam {rel}: удалено {f} / {b // 1024} KB")
+    log(f"[i] Steam очищен: {total_files} объектов, {total_bytes // 1024} KB")
+    return True
+
+
+def clean_traces(log=print, steam=True):
+    targets = []
+    windir = os.environ.get("WINDIR", r"C:\Windows")
+    local = os.environ.get("LOCALAPPDATA", "")
+    roaming = os.environ.get("APPDATA", "")
+    targets.append(("prefetch", os.path.join(windir, "Prefetch"), ["*.pf"], False))
+    targets.append(("windows_temp", os.path.join(windir, "Temp"), None, True))
+    targets.append(("user_temp", os.environ.get("TEMP", ""), None, True))
+    targets.append(("recent", os.path.join(roaming, "Microsoft", "Windows", "Recent"), ["*.lnk"], False))
+    targets.append(("crashdumps", os.path.join(local, "CrashDumps"), None, False))
+    targets.append(("wer_queue", os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Microsoft", "Windows", "WER", "ReportQueue"), None, True))
+    targets.append(("wer_archive", os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Microsoft", "Windows", "WER", "ReportArchive"), None, True))
+    total_files = 0
+    total_bytes = 0
+    for label, path, patterns, rec in targets:
+        f, b = _clear_dir(path, patterns, rec)
+        if f:
+            log(f"[+] {label}: удалено {f} / {b // 1024} KB")
+        total_files += f
+        total_bytes += b
+    try:
+        subprocess.run(["ipconfig", "/flushdns"], capture_output=True, timeout=20)
+        log("[+] dns cache сброшен")
+    except Exception:
+        pass
+    if steam:
+        clean_steam(log)
+    log(f"[i] очистка завершена: {total_files} объектов, {total_bytes // 1024} KB")
+    return True
+
+
+# ---------------------------------------------------------------- restore point
+
+def create_restore_point(log=print):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    ps = (
+        "try { "
+        "Enable-ComputerRestore -Drive \"$env:SystemDrive\\\" -ErrorAction SilentlyContinue; "
+        "Checkpoint-Computer -Description 'Acciving Spoofer' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop; "
+        "Write-Output 'OK' "
+        "} catch { Write-Output ('ERR: ' + $_.Exception.Message) }"
+    )
+    r = _ps(ps, timeout=180)
+    out = (r.stdout if r else "") + (r.stderr if r else "")
+    if "OK" in out:
+        log("[+] точка восстановления создана")
+        return True
+    log(f"[!] точка восстановления не создана: {out.strip()[:200]}")
+    return False
+
+
+# ---------------------------------------------------------------- backup export/import
+
+def export_backup(log=print):
+    if not os.path.exists(hw.BACKUP_PATH):
+        log("[!] бэкапа нет — экспортировать нечего")
+        return False
+    _ensure_dirs()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    dst = os.path.join(BACKUPS_DIR, f"hwid_backup_{stamp}.json")
+    try:
+        shutil.copy2(hw.BACKUP_PATH, dst)
+        log(f"[+] бэкап экспортирован: {dst}")
+        return dst
+    except OSError as e:
+        log(f"[!] экспорт не удался: {e}")
+        return False
+
+
+def import_backup(path, log=print):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    path = (path or "").strip().strip('"')
+    if not path or not os.path.isfile(path):
+        log(f"[!] файл не найден: {path}")
+        return False
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or "registry" not in data:
+            raise ValueError("not an acciving backup")
+    except (OSError, ValueError) as e:
+        log(f"[!] плохой файл бэкапа: {e}")
+        return False
+    try:
+        hw.save_backup(data)
+        hw.load_backup()
+        log(f"[+] бэкап импортирован: {hw.BACKUP_PATH}")
+        return True
+    except OSError as e:
+        log(f"[!] импорт не удался: {e}")
+        return False
+
+
+# ---------------------------------------------------------------- update
+
+def check_update(log=print):
+    url = f"https://api.github.com/repos/{REPO}/releases/latest"
+    req = urllib.request.Request(url, headers={"User-Agent": "acciving-spoofer", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        log(f"[!] не удалось проверить обновления: {e}")
+        return None
+    tag = (data.get("tag_name") or "").lstrip("v")
+    log(f"[i] текущая версия: {VERSION}  ·  последний релиз: {data.get('tag_name') or '?'}")
+
+    def parse(v):
+        return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
+
+    if not tag or parse(tag) <= parse(VERSION):
+        log("[i] обновлений нет")
+        return {}
+    assets = {a.get("name"): a.get("browser_download_url") for a in (data.get("assets") or [])}
+    info = {"tag": data.get("tag_name"), "url": data.get("html_url"), "assets": assets}
+    log(f"[+] доступно обновление: {info['tag']} -> {info['url']}")
+    return info
+
+
+def download_update(info, log=print):
+    url = (info.get("assets") or {}).get("acciving_spoofer.exe")
+    if not url:
+        log("[!] в релизе нет acciving_spoofer.exe")
+        return False
+    dst = os.path.join(os.path.expanduser("~"), "Downloads", f"acciving_spoofer_{info.get('tag', 'new')}.exe")
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        req = urllib.request.Request(url, headers={"User-Agent": "acciving-spoofer"})
+        with urllib.request.urlopen(req, timeout=120) as resp, open(dst, "wb") as f:
+            shutil.copyfileobj(resp, f)
+        log(f"[+] скачано: {dst}")
+        return dst
+    except Exception as e:
+        log(f"[!] скачивание не удалось: {e}")
+        return False
+
+
+# ---------------------------------------------------------------- storage extras (SCSI / volume GUID)
+
+def _reg_export_tree(path):
+    tree = {"values": [], "subkeys": {}}
+    try:
+        with winreg.OpenKey(HKLM, path, 0, winreg.KEY_READ | WOW) as key:
+            i = 0
+            while True:
+                try:
+                    name, value, typ = winreg.EnumValue(key, i)
+                    i += 1
+                except OSError:
+                    break
+                tree["values"].append((name, value, typ))
+            i = 0
+            while True:
+                try:
+                    sub = winreg.EnumKey(key, i)
+                    i += 1
+                except OSError:
+                    break
+                child = _reg_export_tree(path + "\\" + sub)
+                if child is not None:
+                    tree["subkeys"][sub] = child
+    except OSError:
+        return None
+    return tree
+
+
+def _reg_import_tree(path, tree):
+    with winreg.CreateKeyEx(HKLM, path, 0, winreg.KEY_SET_VALUE | winreg.KEY_CREATE_SUB_KEY | WOW) as key:
+        for name, value, typ in tree["values"]:
+            if name == "":
+                winreg.SetValueEx(key, "", 0, typ, value)
+            else:
+                winreg.SetValueEx(key, name, 0, typ, value)
+    for sub, child in tree["subkeys"].items():
+        _reg_import_tree(path + "\\" + sub, child)
+
+
+def _reg_delete_tree(path):
+    try:
+        with winreg.OpenKey(HKLM, path, 0, winreg.KEY_READ | WOW) as key:
+            i = 0
+            subs = []
+            while True:
+                try:
+                    subs.append(winreg.EnumKey(key, i))
+                    i += 1
+                except OSError:
+                    break
+        for sub in subs:
+            _reg_delete_tree(path + "\\" + sub)
+        winreg.DeleteKey(HKLM, path)
+    except OSError:
+        pass
+
+
+def _reg_copy_tree(src, dst):
+    tree = _reg_export_tree(src)
+    if tree is None:
+        return False
+    _reg_import_tree(dst, tree)
+    return True
+
+
+def _load_storage_backup():
+    try:
+        with open(STORAGE_BACKUP, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_storage_backup(data):
+    _ensure_dirs()
+    try:
+        with open(STORAGE_BACKUP, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except OSError:
+        pass
+
+
+def _boot_scsi_base():
+    data = _ps_json(
+        "Get-Disk -ErrorAction SilentlyContinue | Select-Object Number,IsBoot,Path | ConvertTo-Json -Compress"
+    )
+    if not data:
+        return None
+    if isinstance(data, dict):
+        data = [data]
+    for d in data:
+        if d.get("IsBoot"):
+            m = re.search(r"disk&ven_([^&]+)&prod_([^&#]+)", str(d.get("Path") or ""), re.I)
+            if m:
+                return f"Disk&Ven_{m.group(1)}&Prod_{m.group(2)}".upper()
+    return None
+
+
+def _spoof_scsi_enum(log):
+    root = r"SYSTEM\CurrentControlSet\Enum\SCSI"
+    boot_base = _boot_scsi_base()
+    if not boot_base:
+        log("[!] не удалось определить SCSI-ключ загрузочного диска — пропуск (безопасность)")
+        return False
+    subs = hw.reg_enum_subkeys(root)
+    disk_keys = [s for s in subs if re.match(r"^Disk&Ven_(.+?)&Prod_(.+)$", s, re.I)]
+    targets = [s for s in disk_keys if s.upper() != boot_base]
+    if not targets:
+        log("[i] нет незагрузочных Enum\\SCSI дисков — пропуск")
+        return True
+    backup = _load_storage_backup()
+    scsi_b = backup.setdefault("scsi", [])
+    vendors = ["SAMSUNG", "WDC", "KINGSTON", "CRUCIAL", "SEAGATE", "TOSHIBA", "INTEL"]
+    ok = True
+    for old in targets:
+        new = f"Disk&Ven_{secrets_choice(vendors)}&Prod_{secrets_token(6)}"
+        if new.upper() == old.upper() or new.upper() == boot_base:
+            continue
+        try:
+            if not _reg_copy_tree(root + "\\" + old, root + "\\" + new):
+                raise OSError("copy failed")
+            _reg_delete_tree(root + "\\" + old)
+            scsi_b.append({"old": old, "new": new})
+            log(f"[+] SCSI {old} -> {new}")
+        except Exception as e:
+            log(f"[!] SCSI {old}: {e}")
+            ok = False
+    _save_storage_backup(backup)
+    return ok
+
+
+def secrets_choice(seq):
+    import secrets as _s
+    return _s.choice(seq)
+
+
+def secrets_token(n):
+    import secrets as _s
+    return _s.token_hex((n + 1) // 2)[:n].upper()
+
+
+def _spoof_volume_guids(log):
+    drives = hw.list_fixed_drives()
+    boot = (os.environ.get("SystemDrive", "C:") or "C:")[0].upper()
+    targets = [d for d in drives if d.upper() != boot]
+    if not targets:
+        log("[i] нет незагрузочных фиксированных томов — volume GUID пропуск")
+        return True
+    mounted_path = r"SYSTEM\MountedDevices"
+    enum_root = r"SYSTEM\CurrentControlSet\Enum\STORAGE\Volume"
+    backup = _load_storage_backup()
+    vol_b = backup.setdefault("volume_guid", [])
+    ok = True
+    for drive in targets:
+        try:
+            with winreg.OpenKey(HKLM, mounted_path, 0, winreg.KEY_READ | WOW) as key:
+                dos_name = f"\\DosDevices\\{drive}:"
+                try:
+                    dos_data = winreg.QueryValueEx(key, dos_name)[0]
+                except FileNotFoundError:
+                    log(f"[i] {drive}: нет \\DosDevices записи — пропуск")
+                    continue
+                i = 0
+                old_vol = None
+                while True:
+                    try:
+                        name = winreg.EnumValue(key, i)[0]
+                        i += 1
+                    except OSError:
+                        break
+                    if name.startswith("\\??\\Volume{") and winreg.QueryValueEx(key, name)[0] == dos_data:
+                        old_vol = name
+                        break
+            if not old_vol:
+                log(f"[i] {drive}: не найден \\??\\Volume{{...}} — пропуск")
+                continue
+            old_guid = old_vol[len("\\??\\Volume"):]
+            new_guid = "{" + str(uuid.uuid4()).upper() + "}"
+            new_vol = "\\??\\Volume" + new_guid
+            enum_renames = []
+            for sub in hw.reg_enum_subkeys(enum_root):
+                if sub.upper().startswith(old_guid.upper()):
+                    new_sub = new_guid + sub[len(old_guid):]
+                    if _reg_copy_tree(enum_root + "\\" + sub, enum_root + "\\" + new_sub):
+                        _reg_delete_tree(enum_root + "\\" + sub)
+                        enum_renames.append({"old": sub, "new": new_sub})
+            with winreg.OpenKey(HKLM, mounted_path, 0, winreg.KEY_SET_VALUE | WOW) as key:
+                winreg.SetValueEx(key, new_vol, 0, winreg.REG_BINARY, dos_data)
+                try:
+                    winreg.DeleteValue(key, old_vol)
+                except OSError:
+                    pass
+            vol_b.append({
+                "drive": drive, "old": old_vol, "new": new_vol,
+                "data_b64": base64.b64encode(dos_data).decode("ascii"), "enum": enum_renames,
+            })
+            log(f"[+] Volume {drive}: {old_vol} -> {new_vol}")
+        except Exception as e:
+            log(f"[!] Volume {drive}: {e}")
+            ok = False
+    _save_storage_backup(backup)
+    return ok
+
+
+def spoof_storage_extras(log=print):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    ok1 = _spoof_scsi_enum(log)
+    ok2 = _spoof_volume_guids(log)
+    log("[i] изменения Storage extras применятся после перезагрузки.")
+    return bool(ok1 and ok2)
+
+
+def restore_storage_extras(log=print):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    backup = _load_storage_backup()
+    root = r"SYSTEM\CurrentControlSet\Enum\SCSI"
+    ok = True
+    for pair in reversed(backup.get("scsi") or []):
+        old, new = pair.get("old"), pair.get("new")
+        if not old or not new:
+            continue
+        try:
+            if _reg_copy_tree(root + "\\" + new, root + "\\" + old):
+                _reg_delete_tree(root + "\\" + new)
+                log(f"[+] SCSI {new} -> {old}")
+            else:
+                log(f"[!] SCSI {new}: не найден")
+                ok = False
+        except Exception as e:
+            log(f"[!] SCSI {old}: {e}")
+            ok = False
+    backup["scsi"] = []
+    mounted_path = r"SYSTEM\MountedDevices"
+    enum_root = r"SYSTEM\CurrentControlSet\Enum\STORAGE\Volume"
+    for item in reversed(backup.get("volume_guid") or []):
+        old_vol, new_vol = item.get("old"), item.get("new")
+        try:
+            data = base64.b64decode(item.get("data_b64") or "")
+            with winreg.OpenKey(HKLM, mounted_path, 0, winreg.KEY_SET_VALUE | WOW) as key:
+                if old_vol:
+                    winreg.SetValueEx(key, old_vol, 0, winreg.REG_BINARY, data)
+                try:
+                    winreg.DeleteValue(key, new_vol)
+                except OSError:
+                    pass
+            for pair in reversed(item.get("enum") or []):
+                if _reg_copy_tree(enum_root + "\\" + pair["new"], enum_root + "\\" + pair["old"]):
+                    _reg_delete_tree(enum_root + "\\" + pair["new"])
+            log(f"[+] Volume {item.get('drive')}: восстановлен")
+        except Exception as e:
+            log(f"[!] Volume {item.get('drive')}: {e}")
+            ok = False
+    backup["volume_guid"] = []
+    _save_storage_backup(backup)
+    return ok
