@@ -37,11 +37,34 @@ jobs:
       - name: Build kernel driver (WDK)
         run: cmd /c driver\build.cmd
 
+      - name: Install UPX
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/upx/upx/releases/latest" -Headers @{ "User-Agent" = "acciving-build" }
+          $asset = $rel.assets | Where-Object { $_.name -match 'win64\.zip$' } | Select-Object -First 1
+          if (-not $asset) { throw "UPX win64 asset not found" }
+          $zip = Join-Path $env:TEMP "upx.zip"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip
+          $dir = Join-Path $env:TEMP "upx"
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $exe = Get-ChildItem $dir -Recurse -Filter upx.exe | Select-Object -First 1
+          if (-not $exe) { throw "upx.exe not found" }
+          "UPX_DIR=$($exe.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & $exe.FullName --version | Select-Object -First 1
+
       - name: Install PyInstaller
         run: py -m pip install --upgrade pyinstaller
 
-      - name: Build Acciving Spoofer (single exe, TUI + CLI + kernel driver bundled)
-        run: py -m PyInstaller --noconfirm --onefile --console --icon acciving.ico --name acciving_spoofer --add-data "dist\acciving_kernel.sys;." acciving_spoofer.py
+      - name: Build Acciving Spoofer (single exe, TUI + CLI + kernel driver bundled, UPX compressed)
+        run: py -m PyInstaller --noconfirm --onefile --console --icon acciving.ico --upx-dir "$env:UPX_DIR" --exclude-module tkinter --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module lib2to3 --exclude-module setuptools --exclude-module pip --exclude-module ensurepip --exclude-module distutils --name acciving_spoofer --add-data "dist\acciving_kernel.sys;." acciving_spoofer.py
+
+      - name: Smoke test Windows exe
+        shell: pwsh
+        run: |
+          $out = "0" | .\dist\acciving_spoofer.exe
+          if ($LASTEXITCODE -ne 0) { throw "exe exited with $LASTEXITCODE" }
+          if (-not (($out -join "`n") -match "ACCIVING SPOOFER")) { throw "exe smoke test output mismatch" }
+          Write-Host "Windows exe smoke OK"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -81,11 +104,25 @@ jobs:
           python3 acciving_spoofer.py --verify | head -20
           python3 acciving_spoofer.py --dry-run --only machineid,hostname,dmi,cpu | head -20
 
+      - name: Install UPX
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y upx-ucl
+          upx --version | head -1
+
       - name: Install PyInstaller
         run: python3 -m pip install --upgrade pyinstaller
 
-      - name: Build Linux binary
-        run: python3 -m PyInstaller --noconfirm --onefile --console --name acciving_spoofer_linux acciving_spoofer.py
+      - name: Build Linux binary (stripped + UPX)
+        run: python3 -m PyInstaller --noconfirm --onefile --console --strip --upx-dir "$(dirname "$(command -v upx)")" --exclude-module tkinter --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module lib2to3 --exclude-module setuptools --exclude-module pip --exclude-module ensurepip --exclude-module distutils --name acciving_spoofer_linux acciving_spoofer.py
+
+      - name: Smoke test Linux binary
+        run: |
+          set -e
+          printf "0\n" | NO_COLOR=1 ./dist/acciving_spoofer_linux > /tmp/linux_bin_menu.txt
+          grep -q "ACCIVING SPOOFER" /tmp/linux_bin_menu.txt
+          ./dist/acciving_spoofer_linux --list-snapshots | head -5
+          ls -lh dist/acciving_spoofer_linux
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
