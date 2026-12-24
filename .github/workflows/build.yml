@@ -58,3 +58,43 @@ jobs:
           files: |
             dist/acciving_spoofer.exe
             dist/acciving_kernel.sys
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Syntax check
+        run: python3 -m py_compile acciving_linux.py acciving_linux_tui.py acciving_linux_entry.py acciving_spoofer.py acciving_logo.py
+
+      - name: Smoke test
+        run: |
+          set -e
+          printf "0\n" | NO_COLOR=1 python3 acciving_spoofer.py > /tmp/menu.txt
+          grep -q "ACCIVING SPOOFER" /tmp/menu.txt
+          python3 acciving_spoofer.py --snapshot ci-smoke
+          python3 acciving_spoofer.py --list-snapshots
+          python3 acciving_spoofer.py --verify | head -20
+          python3 acciving_spoofer.py --dry-run --only machineid,hostname,dmi,cpu | head -20
+
+      - name: Install PyInstaller
+        run: python3 -m pip install --upgrade pyinstaller
+
+      - name: Build Linux binary
+        run: python3 -m PyInstaller --noconfirm --onefile --console --name acciving_spoofer_linux acciving_spoofer.py
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: acciving-spoofer-linux
+          path: dist/acciving_spoofer_linux
+
+      - name: Attach Linux binary to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/acciving_spoofer_linux
