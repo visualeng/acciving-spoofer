@@ -22,11 +22,11 @@ jobs:
       - name: Install PyInstaller
         run: py -m pip install --upgrade pyinstaller
 
-      - name: Build CLI
-        run: py -m PyInstaller --noconfirm --onefile --console --name hwid_spoofer hwid_spoofer.py
+      - name: Build Acciving Spoofer (single exe, TUI + CLI)
+        run: py -m PyInstaller --noconfirm --onefile --console --name acciving_spoofer acciving_spoofer.py
 
-      - name: Build Acciving Spoofer (TUI)
-        run: py -m PyInstaller --noconfirm --onefile --console --name acciving_spoofer hwid_tui.py
+      - name: Build CLI engine
+        run: py -m PyInstaller --noconfirm --onefile --console --name hwid_spoofer hwid_spoofer.py
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
