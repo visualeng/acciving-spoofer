@@ -25,21 +25,14 @@ jobs:
       - name: Build Acciving Spoofer (single exe, TUI + CLI)
         run: py -m PyInstaller --noconfirm --onefile --console --name acciving_spoofer acciving_spoofer.py
 
-      - name: Build CLI engine
-        run: py -m PyInstaller --noconfirm --onefile --console --name hwid_spoofer hwid_spoofer.py
-
-      - name: Upload artifacts
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: acciving-spoofer
-          path: |
-            dist/hwid_spoofer.exe
-            dist/acciving_spoofer.exe
+          path: dist/acciving_spoofer.exe
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            dist/hwid_spoofer.exe
-            dist/acciving_spoofer.exe
+          files: dist/acciving_spoofer.exe
