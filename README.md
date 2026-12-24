@@ -43,7 +43,7 @@ py .\hwid_tui.py
 
 Пункты `B` (SMBIOS), `U` (GPU UUID), `T` (TPM) в меню помечены `soon` — это kernel pack, см. ниже.
 
-Логотип в шапке — ANSI-арт из `acciving_logo.py`.
+Логотип в шапке — цветной ASCII-арт из `acciving_logo.py` (в цветном терминале символы окрашены в цвета исходной картинки, в plain — обычные символы).
 
 ## CLI
 
