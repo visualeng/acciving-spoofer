@@ -75,9 +75,9 @@ acciving_spoofer.exe --reapply
 
 ```powershell
 py -m pip install pyinstaller
-
 py -m PyInstaller --onefile --console --name acciving_spoofer acciving_spoofer.py
-py -m PyInstaller --onefile --console --name hwid_spoofer hwid_spoofer.py
 ```
+
+Один exe `dist\acciving_spoofer.exe`: меню и CLI (`--restore`, `--only`, `--dry-run`, `--verify`, `--snapshot`, `--reapply` и т.д.). В CI на тег `v*` он собирается и прикрепляется к GitHub Release.
 
 Модули: `hwid_spoofer.py` (движок), `acciving_history.py` (история/дифф/аномалии/генеалогия/DNA), `acciving_ops.py` (профили, инструменты, storage extras), `hwid_tui.py` (меню + анимация), `acciving_spoofer.py` (единая точка входа), `acciving_logo.py` (ASCII-логотип).
