@@ -382,6 +382,18 @@ def get_volume_serial(drive="C"):
     return serial.value if ok else None
 
 
+def get_volume_fs(drive="C"):
+    fsbuf = ctypes.create_unicode_buffer(261)
+    serial = wintypes.DWORD()
+    maxlen = wintypes.DWORD()
+    flags = wintypes.DWORD()
+    ok = k32.GetVolumeInformationW(
+        f"{drive}:\\", None, 0, ctypes.byref(serial),
+        ctypes.byref(maxlen), ctypes.byref(flags), fsbuf, 261,
+    )
+    return fsbuf.value if ok else None
+
+
 def _open_volume(drive, write=False):
     access = GENERIC_READ | (GENERIC_WRITE if write else 0)
     h = k32.CreateFileW(
