@@ -553,7 +553,7 @@ static NTSTATUS AccDispatchControl(PDEVICE_OBJECT dev, PIRP irp)
         ULONG inLen = stack->Parameters.DeviceIoControl.InputBufferLength;
         ULONG_PTR ctx = 0xFFFFFFFFUL;
         if (buf && inLen >= 8) {
-            ctx = (ULONG_PTR)(((PACC_SPQ)buf)->PropertyId);
+            ctx = (ULONG_PTR)(((ACC_SPQ*)buf)->PropertyId);
         }
         IoCopyCurrentIrpStackLocationToNext(irp);
         IoSetCompletionRoutine(irp, AccQueryCompletion, (PVOID)ctx, TRUE, TRUE, TRUE);
