@@ -13,6 +13,9 @@ if not defined VS (
 )
 call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul
 if errorlevel 1 exit /b 1
+rem kernel build must not see user-mode SDK/CRT headers from vcvarsall
+set "INCLUDE="
+set "LIB="
 
 set "WDKROOT=%ProgramFiles(x86)%\Windows Kits\10"
 set "WINC="
