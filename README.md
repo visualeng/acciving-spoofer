@@ -12,6 +12,19 @@ User-mode HWID toolkit + диагностика для Windows 10/11: меняе
 
 ## Возможности
 
+### Главное меню (запуск)
+
+Всё в одном меню «What are we spoofing?»:
+
+```
+ 1  EAC ban      5  Custom        9  Tools       13  SysInfo     17  CheckBase
+ 2  Steam        6  Verify       10  Profiles    14  Processes    0  Exit
+ 3  HWID         7  History      11  Health      15  Network
+ 4  Privacy      8  Devices      12  Card        16  Baseline
+```
+
+Пункты `1-5` выбирают пресет и открывают экран компонентов/действий; `6-17` — функции: Verify (отчёт), History (Ghost History/Diff/Baseline), Devices (DNA/генеалогия/аномалии/Health/ExportDNA/SysInfo/Processes/Network/Autostart/Dossier), Tools (Cleaner, DeepSweep, RestorePt, Export/Import backup, Persist, Storage extras, Update, Card, Matrix, Anim, Theme, Adapters, PANIC), Profiles (Save/Apply/List/NewID/Delete), Health, Card, SysInfo, Processes (детект запущенных античитов/игр), Network (адаптеры+IP), Baseline (закрепить снимок) и CheckBase (дифф текущего состояния с baseline). Проверка античит-процессов также автоматически предупреждает перед Spoof.
+
 ### Спуфинг (user-mode)
 
 | Компонент | Что меняет |
@@ -49,8 +62,13 @@ User-mode HWID toolkit + диагностика для Windows 10/11: меняе
 - **Health Score** — оценка целостности 0–100 по результатам аномалий с прогресс-баром.
 - **New ID** — новая идентичность с случайным кодовым именем (`PHANTOM-ZERO-7F3A`), сохраняется как профиль и становится активным для Persistence.
 - **PANIC** — полный откат одной кнопкой: storage extras → restore backup → снять persistence → почистить следы.
-- **Matrix FX** — матричный дождь в консоли (Tools → Matrix), **Anim** — вкл/выкл анимаций.
+- **Matrix FX** — матричный дождь в консоли (Tools → Matrix), **Anim** — вкл/выкл анимаций, **Theme** — 4 цветовые схемы (cyan / violet / green / amber).
 - **Export DNA HTML** — карта Hardware DNA в HTML-файл.
+- **Baseline / CheckBase** — закрепить доверенный снимок и проверить, не изменились ли критические ID (MachineGuid, UUID, серийники, MAC, тома) относительно него.
+- **Processes** — аудит запущенных процессов (античиты: EAC/BattlEye/Vanguard/FACEIT/…; игры; Steam) с предупреждением перед Spoof.
+- **SysInfo / Network / Autostart** — сводка по ПК (OS/CPU/RAM/GPU/uptime/Secure Boot/TPM), адаптеры и IPv4, аудит автозагрузки (Run/RunOnce + не-Microsoft задачи).
+- **DeepSweep** — глубокая чистка: MRU реестра Explorer, корзина, ARP-кэш, журнал USN, temp/prefetch/Steam.
+- **Dossier** — полный HTML-отчёт: идентификаторы, аномалии, integrity score, Hardware DNA.
 
 ### CLI
 
