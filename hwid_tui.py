@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Acciving Spoofer — interactive cmd interface for hwid_spoofer (Windows 10/11)."""
+"""Acciving Spoofer — interactive cmd interface (v4)."""
 
 import ctypes
 import os
 import re
 import sys
+import time
 from datetime import datetime
 
 import hwid_spoofer as hw
@@ -147,14 +148,57 @@ COMPONENT_KEYS = [
     ("cpu", "C", "CPU"),
 ]
 
-ACTIONS = [
-    ("1", "Spoof", "apply selected components to this machine"),
+MAIN_ACTIONS = [
+    ("1", "Spoof", "apply selected components + save profile/history"),
     ("2", "Restore", "roll back originals from backup"),
-    ("3", "Status", "show current identifiers and backup state"),
+    ("3", "Verify", "HWID report: what the system reports now"),
     ("4", "Dry run", "preview changes without writing anything"),
-    ("5", "Adapters", "toggle adapter restart after spoof"),
-    ("6", "Target", "change what we are spoofing"),
+    ("5", "History", "ghost history · snapshots · diff engine"),
+    ("6", "Devices", "hardware DNA · genealogy · anomalies"),
+    ("7", "Tools", "cleaner · persistence · backup · update · storage"),
+    ("8", "Profiles", "save / apply / delete identity profiles"),
+    ("9", "Target", "change what we are spoofing"),
     ("0", "Exit", "close the tool"),
+]
+
+HISTORY_ACTIONS = [
+    ("1", "Snapshot", "capture current configuration to history"),
+    ("2", "Timeline", "ghost history: all snapshots + changes"),
+    ("3", "Compare", "diff two snapshots (added / removed / changed)"),
+    ("4", "Export", "export diff to HTML + JSON"),
+    ("5", "Devices", "appeared / disappeared devices between snapshots"),
+    ("6", "Anomalies", "system anomaly detector scan"),
+    ("0", "Back", "return to main menu"),
+]
+
+DEVICES_ACTIONS = [
+    ("1", "DNA map", "interactive hardware map: CPU -> MB -> BIOS -> PCI -> USB -> Storage"),
+    ("2", "Genealogy", "device origin: first seen, drivers, status history"),
+    ("3", "Anomalies", "inconsistency & driver change scan"),
+    ("0", "Back", "return to main menu"),
+]
+
+TOOLS_ACTIONS = [
+    ("1", "Verify", "full HWID report -> reports/verify_*.txt"),
+    ("2", "Cleaner", "prefetch, temp, recent, WER, DNS cache, Steam cache"),
+    ("3", "Steam", "clean Steam logs / httpcache / htmlcache"),
+    ("4", "RestorePt", "create Windows system restore point"),
+    ("5", "ExportBak", "copy backup to Acciving/backups"),
+    ("6", "ImportBak", "import backup JSON from a file path"),
+    ("7", "Persist", "install / remove auto-reapply scheduled task"),
+    ("8", "Storage", "SCSI Enum + volume GUID rotate (non-boot)"),
+    ("9", "RestoreSt", "undo storage extras"),
+    ("10", "Update", "check GitHub release for a newer build"),
+    ("11", "Adapters", "toggle adapter restart after Spoof"),
+    ("0", "Back", "return to main menu"),
+]
+
+PROFILE_ACTIONS = [
+    ("1", "Save", "save current identifiers as profile"),
+    ("2", "Apply", "apply saved identity profile"),
+    ("3", "List", "show all saved profiles"),
+    ("4", "Delete", "delete a profile"),
+    ("0", "Back", "return to main menu"),
 ]
 
 
@@ -171,9 +215,9 @@ def box(title, rows, color="cyan"):
 def _info_lines(state, target_screen=False):
     rows = [""] * 19
     if COLORS_ON:
-        title = gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v3.0", "cyan")
+        title = gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v4.0", "cyan")
     else:
-        title = "ACCIVING SPOOFER  v3.0"
+        title = "ACCIVING SPOOFER  v4.0"
     rows[2] = title
     rows[3] = paint("by visualeng", "dim")
     rows[4] = paint("github.com/visualeng/acciving-spoofer", "dim")
@@ -247,50 +291,40 @@ def _component_rows(state):
     return [row1, row2, row3]
 
 
-def render_target(state):
+def _clear():
     if COLORS_ON:
         sys.stdout.write("\x1b[2J\x1b[H")
-    lines = _header(state, target_screen=True)
+
+
+def _render_menu(state, title, items, hint, target_mode=False):
+    _clear()
+    lines = _header(state, target_screen=target_mode)
     lines.append("  " + paint("─" * W, "dim"))
     lines.append(_status_bar(state))
     lines.append("")
     rows = []
-    for num, key in TARGET_MENU:
-        preset = PRESETS[key]
+    for num, label, desc in items:
         rows.append(
-            " " + paint(num, "cyan", True) + "  "
-            + paint(preset["label"].ljust(10), "white") + paint(preset["desc"], "dim")
+            " " + paint(num.rjust(2), "cyan", True) + "  " + paint(label.ljust(10), "white") + paint(desc, "dim")
         )
-    rows.append(" " + paint("0", "cyan", True) + "  " + paint("Exit".ljust(10), "white") + paint("close the tool", "dim"))
-    lines.extend(box("what are we spoofing?", rows, "cyan"))
+    lines.extend(box(title, rows, "cyan"))
     lines.append("")
-    lines.append("  " + paint("press a number to choose", "dim"))
+    lines.append("  " + paint(hint, "dim"))
     sys.stdout.write("\n".join(lines) + "\n")
     sys.stdout.flush()
 
 
-def render_dashboard(state):
-    if COLORS_ON:
-        sys.stdout.write("\x1b[2J\x1b[H")
-    lines = _header(state)
-    lines.append("  " + paint("─" * W, "dim"))
-    lines.append(_status_bar(state))
-    lines.append("")
-    lines.extend(box("components", _component_rows(state), "cyan"))
-    lines.append("")
-    rows = []
-    for num, label, desc in ACTIONS:
-        rows.append(
-            " " + paint(num, "cyan", True) + "  " + paint(label.ljust(10), "white") + paint(desc, "dim")
-        )
-    lines.extend(box("actions", rows, "cyan"))
-    lines.append("")
-    lines.append(
-        "  " + paint("press a number", "dim") + paint("  ·  ", "dim")
-        + paint("G M V D P E C", "cyan") + paint(" toggles", "dim") + paint("  ·  ", "dim")
-        + paint("B U T", "dim") + paint(" kernel pack (soon)", "dim")
-    )
-    sys.stdout.write("\n".join(lines) + "\n")
+def _render_screen(state, lines, hint="press enter..."):
+    _clear()
+    out = _header(state)
+    out.append("  " + paint("─" * W, "dim"))
+    out.append(_status_bar(state))
+    out.append("")
+    for line in lines:
+        out.append("  " + colorize(line))
+    out.append("")
+    out.append("  " + paint(hint, "dim"))
+    sys.stdout.write("\n".join(out) + "\n")
     sys.stdout.flush()
 
 
@@ -318,25 +352,92 @@ def show_lines(lines):
         print()
 
 
+def _ask():
+    try:
+        return input("  " + paint(">", "cyan") + " ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return "0"
+
+
+def _ask_text(prompt, default=""):
+    try:
+        suffix = f" [{default}]" if default else ""
+        value = input("  " + paint(prompt + suffix + ": ", "dim")).strip()
+        return value or default
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return default
+
+
+def _confirm(prompt):
+    ans = _ask_text(prompt + " (y/n)", "n").lower()
+    return ans in ("y", "yes", "д", "да")
+
+
 def _selected(state):
     return [key for key, _l, _n in COMPONENT_KEYS if state["components"][key]]
 
 
-def run_action(choice, state):
-    comps = _selected(state)
-    lines = []
-    if choice in ("1", "2", "4") and not comps:
-        lines.append("[!] no components selected — toggle G / M / V / D / P / E / C")
-    elif choice == "1":
-        hw.spoof(comps, restart=state["restart"], log=lines.append)
-    elif choice == "2":
-        hw.restore(comps, restart=state["restart"], log=lines.append)
-    elif choice == "3":
-        lines.extend(hw.status_lines())
-    elif choice == "4":
-        hw.spoof(comps, restart=False, dry_run=True, log=lines.append)
-    show_lines(lines)
+# ---------------------------------------------------------------- boot animation
 
+_GLITCH = "01<>/\\|#%&*"
+
+
+def _logo_frame(p, step):
+    chars = acciving_logo.ASCII_CHARS
+    cols = acciving_logo.ASCII_COLORS
+    rows = []
+    for y, row in enumerate(chars):
+        parts = []
+        reveal_to = p * (acciving_logo.LOGO_W + 10) - y * 0.9
+        for x, ch in enumerate(row):
+            if ch == " ":
+                parts.append(" ")
+                continue
+            if x < reveal_to:
+                hx = cols[y][x * 6:x * 6 + 6]
+                r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+                parts.append(f"\x1b[38;2;{r};{g};{b}m{ch}")
+            else:
+                gc = _GLITCH[(x * 7 + y * 13 + step) % len(_GLITCH)]
+                parts.append(paint(gc, "dim"))
+        rows.append("   " + "".join(parts) + RESET)
+    return rows
+
+
+def boot_animation():
+    """Very fast ASCII boot animation (~0.7s). Only in a color TTY."""
+    if not COLORS_ON or os.environ.get("ACCIVING_NO_ANIM"):
+        return
+    if acciving_logo is None or not hasattr(acciving_logo, "ASCII_CHARS"):
+        return
+    bar_w = 30
+    statuses = ["init engine", "load components", "probe hardware", "ready"]
+    try:
+        sys.stdout.write("\x1b[?25l")
+        for step in range(12):
+            p = step / 11.0
+            sys.stdout.write("\x1b[2J\x1b[H\n")
+            for r in _logo_frame(p, step):
+                sys.stdout.write(r + "\n")
+            pct = int(p * 100)
+            fill = int(bar_w * p)
+            bar = paint("█" * fill, "cyan") + paint("░" * (bar_w - fill), "dim")
+            status = statuses[min(len(statuses) - 1, int(p * len(statuses)))]
+            sys.stdout.write(
+                "\n   " + bar + paint(f"  {pct:3d}%", "white") + paint(f"  {status}", "dim") + "\n"
+            )
+            sys.stdout.flush()
+            time.sleep(0.045)
+        time.sleep(0.10)
+        sys.stdout.write("\x1b[2J\x1b[H")
+        sys.stdout.flush()
+    finally:
+        sys.stdout.write("\x1b[?25h")
+
+
+# ---------------------------------------------------------------- actions
 
 def apply_target(state, key):
     state["target"] = key
@@ -347,20 +448,347 @@ def apply_target(state, key):
         state["custom"] = None
 
 
-def _ask():
+def _default_pair(snaps):
+    if len(snaps) < 2:
+        return None, None
+    return snaps[-2]["id"], snaps[-1]["id"]
+
+
+def _pick_pair(snaps):
+    a, b = _default_pair(snaps)
+    if a is None:
+        return None, None
+    a_s = _ask_text("snapshot A id", str(a))
+    b_s = _ask_text("snapshot B id", str(b))
     try:
-        return input("  " + paint(">", "cyan") + " ").strip().lower()
+        return int(a_s), int(b_s)
+    except ValueError:
+        return None, None
+
+
+def action_spoof(state):
+    import acciving_history as hist
+    import acciving_ops as ops
+    comps = _selected(state)
+    lines = []
+    if not comps:
+        lines.append("[!] no components selected — toggle G / M / V / D / P / E / C")
+        return lines
+    if hw.is_admin():
+        try:
+            sid = hist.take_snapshot("pre-spoof")
+            lines.append(f"[i] history: snapshot #{sid} (pre-spoof)")
+        except Exception as e:
+            lines.append(f"[i] history pre-snapshot skipped: {e}")
+    ok = hw.spoof(comps, restart=state["restart"], log=lines.append)
+    if ok:
+        try:
+            ops.save_profile("last", comps, log=lines.append)
+        except Exception as e:
+            lines.append(f"[!] profile save failed: {e}")
+        try:
+            sid = hist.take_snapshot("post-spoof")
+            lines.append(f"[i] history: snapshot #{sid} (post-spoof)")
+        except Exception as e:
+            lines.append(f"[i] history post-snapshot failed: {e}")
+    cfg = ops.load_config()
+    cfg["components"] = comps
+    cfg["target"] = state["target"]
+    ops.save_config(cfg)
+    return lines
+
+
+def action_restore(state):
+    import acciving_history as hist
+    comps = _selected(state)
+    lines = []
+    if not comps:
+        lines.append("[!] no components selected — toggle G / M / V / D / P / E / C")
+        return lines
+    ok = hw.restore(comps, restart=state["restart"], log=lines.append)
+    if ok:
+        try:
+            sid = hist.take_snapshot("post-restore")
+            lines.append(f"[i] history: snapshot #{sid} (post-restore)")
+        except Exception as e:
+            lines.append(f"[i] history snapshot failed: {e}")
+    return lines
+
+
+def action_dry_run(state):
+    comps = _selected(state)
+    lines = []
+    if not comps:
+        lines.append("[!] no components selected — toggle G / M / V / D / P / E / C")
+        return lines
+    hw.spoof(comps, restart=False, dry_run=True, log=lines.append)
+    return lines
+
+
+# ---------------------------------------------------------------- history screens
+
+def show_timeline(state):
+    import acciving_history as hist
+    snaps = hist.list_snapshots()
+    if not snaps:
+        show_lines(["[i] no snapshots yet — take one (History -> Snapshot)"])
+        return
+    prev = None
+    lines = []
+    for meta in snaps[-40:]:
+        snap = hist.get_snapshot(meta["id"]) or {}
+        extra = ""
+        if prev is not None:
+            diff = hist.diff_dicts(prev, snap)
+            c = hist.diff_summary(diff)
+            extra = f"  (+{c['added']} -{c['removed']} ~{c['changed']})"
+        devs = len(snap.get("pnp") or {})
+        lines.append(f"[i] #{meta['id']:>3}  {meta['ts']}  [{meta['label']}]  devices={devs}{extra}")
+        prev = snap
+    _render_screen(state, lines, "press enter...")
+    try:
+        input()
     except (EOFError, KeyboardInterrupt):
         print()
-        return "0"
 
+
+def show_compare(state, export=False):
+    import acciving_history as hist
+    snaps = hist.list_snapshots()
+    if len(snaps) < 2:
+        show_lines(["[i] need at least 2 snapshots for compare"])
+        return
+    a, b = _pick_pair(snaps)
+    if a is None:
+        show_lines(["[!] bad snapshot id"])
+        return
+    diff = hist.diff_snapshots(a, b)
+    if diff is None:
+        show_lines(["[!] snapshot not found"])
+        return
+    hist.record_comparison(a, b, diff)
+    lines = hist.diff_lines(diff, 80)
+    if export:
+        html_path = hist.export_diff_html(a, b, diff)
+        json_path = hist.export_diff_json(a, b, diff)
+        lines.append(f"[+] html: {html_path}")
+        lines.append(f"[+] json: {json_path}")
+    show_lines(lines)
+
+
+def show_device_changes(state):
+    import acciving_history as hist
+    snaps = hist.list_snapshots()
+    if len(snaps) < 2:
+        show_lines(["[i] need at least 2 snapshots"])
+        return
+    a, b = _pick_pair(snaps)
+    ch = hist.device_changes(a, b)
+    lines = [f"[i] snapshot #{a} -> #{b}"]
+    lines.append(f"[+] appeared ({len(ch['added'])}):")
+    for iid in ch["added"][:30]:
+        lines.append(f"    {iid}")
+    lines.append(f"[!] disappeared ({len(ch['removed'])}):")
+    for iid in ch["removed"][:30]:
+        lines.append(f"    {iid}")
+    lines.append(f"[~] status changed ({len(ch['changed'])}):")
+    for iid, st1, st2, p1, p2 in ch["changed"][:30]:
+        lines.append(f"    {iid}: {st1}({p1}) -> {st2}({p2})")
+    show_lines(lines)
+
+
+def show_anomalies(state):
+    import acciving_history as hist
+    findings = hist.anomaly_scan()
+    show_lines(hist.anomaly_lines(findings))
+
+
+# ---------------------------------------------------------------- devices screens
+
+def _latest_or_snapshot():
+    import acciving_history as hist
+    snaps = hist.list_snapshots()
+    if snaps:
+        return snaps[-1]["id"]
+    sid = hist.take_snapshot("dna")
+    return sid
+
+
+def show_dna_map(state):
+    import acciving_history as hist
+    sid = _latest_or_snapshot()
+    snap = hist.get_snapshot(sid)
+    if not snap:
+        show_lines(["[!] no snapshot"])
+        return
+    nodes = hist.dna_tree(snap)
+    while True:
+        _render_screen(state, hist.dna_lines(nodes),
+                       f"snapshot #{sid}  ·  device number for details  ·  0 = back")
+        choice = _ask()
+        if choice in ("0", "q", "b", ""):
+            break
+        if choice.isdigit() and 1 <= int(choice) <= len(nodes):
+            depth, label, detail, status = nodes[int(choice) - 1]
+            show_lines([f"[i] {label}", f"    detail: {detail}", f"    status: {status}"])
+        else:
+            show_lines(["[!] unknown node"])
+
+
+def show_genealogy(state):
+    import acciving_history as hist
+    devices = hist.device_genealogy()
+    if not devices:
+        show_lines(["[i] no snapshots yet — take one first"])
+        return
+    while True:
+        lines = []
+        for idx, d in enumerate(devices[:40], 1):
+            flag = "present" if d["present_now"] else "absent"
+            lines.append(
+                f"[i] {idx:>2}. {str(d['first_seen'])[:16]}  [{flag}]  {d['class'] or '?'}  "
+                f"{(d['name'] or d['instance_id'])[:52]}"
+            )
+        if len(devices) > 40:
+            lines.append(f"[i] ... {len(devices) - 40} more devices")
+        _render_screen(state, lines, "device number for history  ·  0 = back")
+        choice = _ask()
+        if choice in ("0", "q", "b", ""):
+            break
+        if choice.isdigit() and 1 <= int(choice) <= min(40, len(devices)):
+            d = devices[int(choice) - 1]
+            detail = [
+                f"[i] {d['name'] or d['instance_id']}",
+                f"    instance: {d['instance_id']}",
+                f"    class: {d['class']}",
+                f"    first seen: {d['first_seen']}",
+                f"    last seen:  {d['last_seen']}",
+                f"    snapshots:  {d['appearances']}",
+                "[i] status history:",
+            ]
+            for ts, st, pres in d["status_log"][-8:]:
+                detail.append(f"    {ts}: {st} (present={pres})")
+            detail.append("[i] driver history:")
+            for ts, ver, date in d["driver_log"][-8:]:
+                detail.append(f"    {ts}: {ver} ({date})")
+            show_lines(detail)
+        else:
+            show_lines(["[!] unknown device"])
+
+
+# ---------------------------------------------------------------- tools screen
+
+def run_tool(choice, state):
+    import acciving_ops as ops
+    lines = []
+    if choice == "1":
+        ops.run_verify(log=lines.append)
+    elif choice == "2":
+        show_lines(["[i] cleaning prefetch / temp / recent / WER / DNS cache / Steam cache..."])
+        ops.clean_traces(log=lines.append, steam=True)
+    elif choice == "3":
+        ops.clean_steam(log=lines.append)
+    elif choice == "4":
+        ops.create_restore_point(log=lines.append)
+    elif choice == "5":
+        ops.export_backup(log=lines.append)
+    elif choice == "6":
+        path = _ask_text("backup json path")
+        ops.import_backup(path, log=lines.append)
+    elif choice == "7":
+        ok, _text = ops.persistence_status()
+        lines.append(f"[i] persistence task: {'installed' if ok else 'not installed'}")
+        lines.append(f"[i] command: {ops.persistence_command()}")
+        show_lines(lines)
+        ans = _ask_text("install / remove / cancel [i/r/c]", "c").lower()
+        lines2 = []
+        if ans.startswith("i"):
+            ops.install_persistence(log=lines2.append)
+        elif ans.startswith("r"):
+            ops.remove_persistence(log=lines2.append)
+        if not lines2:
+            return
+        lines = lines2
+    elif choice == "8":
+        show_lines(["[i] rotating SCSI Enum keys and volume GUIDs for NON-boot volumes..."])
+        ops.spoof_storage_extras(log=lines.append)
+    elif choice == "9":
+        show_lines(["[i] restoring storage extras..."])
+        ops.restore_storage_extras(log=lines.append)
+    elif choice == "10":
+        info = ops.check_update(log=lines.append)
+        if info:
+            show_lines(lines)
+            if _confirm("download acciving_spoofer.exe to Downloads?"):
+                lines2 = []
+                ops.download_update(info, log=lines2.append)
+                show_lines(lines2)
+            return
+        if not lines:
+            lines = ["[i] no update info"]
+    elif choice == "11":
+        state["restart"] = not state["restart"]
+        return
+    if lines:
+        show_lines(lines)
+
+
+# ---------------------------------------------------------------- profiles screen
+
+def run_profile_action(choice, state, log_lines):
+    import acciving_ops as ops
+    if choice == "1":
+        name = _ask_text("profile name", "last")
+        ops.save_profile(name, _selected(state), log=log_lines.append)
+    elif choice == "2":
+        profiles = ops.list_profiles()
+        if not profiles:
+            log_lines.append("[i] no profiles saved yet")
+            return
+        for p in profiles:
+            log_lines.append(f"[i] {p['name']}  ({p['created_at']})  components={','.join(p['components'])}")
+        name = _ask_text("profile to apply", "last")
+        ops.apply_profile(name, log=log_lines.append)
+    elif choice == "3":
+        profiles = ops.list_profiles()
+        if not profiles:
+            log_lines.append("[i] no profiles saved yet")
+        for p in profiles:
+            log_lines.append(f"[i] {p['name']}  ({p['created_at']})  components={','.join(p['components'])}")
+    elif choice == "4":
+        name = _ask_text("profile to delete")
+        if name:
+            ops.delete_profile(name, log=log_lines.append)
+
+
+# ---------------------------------------------------------------- main
 
 def main():
+    if "--reapply" in sys.argv:
+        import acciving_ops
+        sys.exit(acciving_ops.reapply())
+
     if os.name == "nt":
         try:
-            ctypes.windll.kernel32.SetConsoleTitleW("Acciving Spoofer v3.0")
+            ctypes.windll.kernel32.SetConsoleTitleW("Acciving Spoofer v4.0.0")
         except Exception:
             pass
+
+    if (
+        os.name == "nt"
+        and not hw.is_admin()
+        and sys.stdout.isatty()
+        and not os.environ.get("ACCIVING_NO_ELEVATE")
+        and "--no-elevate" not in sys.argv
+    ):
+        try:
+            import acciving_ops
+            if acciving_ops.relaunch_as_admin():
+                return
+        except Exception:
+            pass
+
+    boot_animation()
 
     state = {
         "target": "eac",
@@ -370,10 +798,16 @@ def main():
     }
     screen = "target"
     hotkeys = {"g": "guids", "m": "mac", "v": "volume", "d": "disk", "p": "pci", "e": "monitor", "c": "cpu"}
+    main_hint = "press a number  ·  G M V D P E C toggles  ·  B U T kernel pack (soon)"
+
+    target_items = []
+    for num, key in TARGET_MENU:
+        target_items.append((num, PRESETS[key]["label"], PRESETS[key]["desc"]))
+    target_items.append(("0", "Exit", "close the tool"))
 
     while True:
         if screen == "target":
-            render_target(state)
+            _render_menu(state, "what are we spoofing?", target_items, "press a number to choose", target_mode=True)
             choice = _ask()
             if choice in ("0", "q", "exit"):
                 break
@@ -385,28 +819,125 @@ def main():
             screen = "main"
             continue
 
-        render_dashboard(state)
-        choice = _ask()
-
-        if choice in ("0", "q", "exit"):
-            break
-        if choice in hotkeys:
-            key = hotkeys[choice]
-            if state["target"] != "custom":
+        if screen == "main":
+            _clear()
+            lines = _header(state)
+            lines.append("  " + paint("─" * W, "dim"))
+            lines.append(_status_bar(state))
+            lines.append("")
+            lines.extend(box("components", _component_rows(state), "cyan"))
+            lines.append("")
+            rows = []
+            for num, label, desc in MAIN_ACTIONS:
+                rows.append(" " + paint(num.rjust(2), "cyan", True) + "  " + paint(label.ljust(10), "white") + paint(desc, "dim"))
+            lines.extend(box("actions", rows, "cyan"))
+            lines.append("")
+            lines.append("  " + paint(main_hint, "dim"))
+            sys.stdout.write("\n".join(lines) + "\n")
+            sys.stdout.flush()
+            choice = _ask()
+            if choice in ("0", "q", "exit"):
+                break
+            if choice in hotkeys:
+                key = hotkeys[choice]
+                if state["target"] != "custom":
+                    state["custom"] = dict(state["components"])
+                    state["target"] = "custom"
+                state["components"][key] = not state["components"][key]
                 state["custom"] = dict(state["components"])
-                state["target"] = "custom"
-            state["components"][key] = not state["components"][key]
-            state["custom"] = dict(state["components"])
-        elif choice in ("b", "u", "t"):
-            show_lines(["[i] SMBIOS / GPU UUID / TPM live spoof requires a kernel driver or EFI module — not wired yet (kernel pack)."])
-        elif choice == "5":
-            state["restart"] = not state["restart"]
-        elif choice == "6":
-            screen = "target"
-        elif choice in ("1", "2", "3", "4"):
-            run_action(choice, state)
-        else:
-            show_lines(["[!] unknown choice — press 0-6 or G / M / V / D / P / E / C"])
+            elif choice in ("b", "u", "t"):
+                show_lines(["[i] SMBIOS / GPU UUID / TPM live spoof requires a kernel driver or EFI module — not wired yet (kernel pack)."])
+            elif choice == "1":
+                show_lines(action_spoof(state))
+            elif choice == "2":
+                show_lines(action_restore(state))
+            elif choice == "3":
+                lines = []
+                import acciving_ops as ops
+                ops.run_verify(log=lines.append)
+                show_lines(lines)
+            elif choice == "4":
+                show_lines(action_dry_run(state))
+            elif choice == "5":
+                screen = "history"
+            elif choice == "6":
+                screen = "devices"
+            elif choice == "7":
+                screen = "tools"
+            elif choice == "8":
+                screen = "profiles"
+            elif choice == "9":
+                screen = "target"
+            else:
+                show_lines(["[!] unknown choice — press 0-9 or G / M / V / D / P / E / C"])
+            continue
+
+        if screen == "history":
+            _render_menu(state, "ghost history", HISTORY_ACTIONS, "press a number to choose")
+            choice = _ask()
+            if choice in ("0", "q", "b"):
+                screen = "main"
+            elif choice == "1":
+                import acciving_history as hist
+                label = _ask_text("snapshot label", "manual")
+                sid = hist.take_snapshot(label)
+                show_lines([f"[+] snapshot #{sid} saved"])
+            elif choice == "2":
+                show_timeline(state)
+            elif choice == "3":
+                show_compare(state, export=False)
+            elif choice == "4":
+                show_compare(state, export=True)
+            elif choice == "5":
+                show_device_changes(state)
+            elif choice == "6":
+                show_anomalies(state)
+            else:
+                show_lines(["[!] unknown choice"])
+            continue
+
+        if screen == "devices":
+            _render_menu(state, "devices & diagnostics", DEVICES_ACTIONS, "press a number to choose")
+            choice = _ask()
+            if choice in ("0", "q", "b"):
+                screen = "main"
+            elif choice == "1":
+                show_dna_map(state)
+            elif choice == "2":
+                show_genealogy(state)
+            elif choice == "3":
+                show_anomalies(state)
+            else:
+                show_lines(["[!] unknown choice"])
+            continue
+
+        if screen == "tools":
+            _render_menu(state, "tools", TOOLS_ACTIONS, "press a number to choose")
+            choice = _ask()
+            if choice in ("0", "q", "b"):
+                screen = "main"
+            elif choice in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"):
+                run_tool(choice, state)
+            else:
+                show_lines(["[!] unknown choice"])
+            continue
+
+        if screen == "profiles":
+            _render_menu(state, "identity profiles", PROFILE_ACTIONS, "press a number to choose")
+            choice = _ask()
+            if choice in ("0", "q", "b"):
+                screen = "main"
+            elif choice in ("1", "2", "3", "4"):
+                lines = []
+                import acciving_ops as ops
+                import hwid_spoofer as _hw
+                _hw_orig = _hw
+                # show profiles inside log lines
+                run_profile_action(choice, state, lines)
+                show_lines(lines)
+            else:
+                show_lines(["[!] unknown choice"])
+            continue
 
 
 if __name__ == "__main__":
