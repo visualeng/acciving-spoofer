@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 import uuid
 import winreg
 from datetime import datetime
@@ -20,7 +19,7 @@ from datetime import datetime
 import hwid_spoofer as hw
 
 APP_NAME = "Acciving"
-VERSION = "7.1.0"
+VERSION = "7.1.1"
 REPO = "visualeng/acciving-spoofer"
 TASK_NAME = "AccivingSpooferReapply"
 HKLM = winreg.HKEY_LOCAL_MACHINE
@@ -581,16 +580,27 @@ def import_backup(path, log=print):
 # ---------------------------------------------------------------- update
 
 def check_update(log=print):
-    url = f"https://api.github.com/repos/{REPO}/releases/latest"
-    req = urllib.request.Request(url, headers={"User-Agent": "acciving-spoofer", "Accept": "application/vnd.github+json"})
+    ps = (
+        "$ProgressPreference='SilentlyContinue'; "
+        "try { "
+        "$r = Invoke-RestMethod -Uri 'https://api.github.com/repos/" + REPO + "/releases/latest' "
+        "-Headers @{ 'User-Agent'='acciving-spoofer'; 'Accept'='application/vnd.github+json' } -TimeoutSec 15; "
+        "$a = @(); if ($r.assets) { foreach ($x in $r.assets) { $a += @{ name = $x.name; url = $x.browser_download_url } } }; "
+        "@{ tag = $r.tag_name; url = $r.html_url; assets = $a } | ConvertTo-Json -Depth 4 -Compress "
+        "} catch { Write-Output ('ERR: ' + $_.Exception.Message) }"
+    )
+    r = _ps(ps, timeout=40)
+    out = (r.stdout or "").strip() if r else ""
+    if not out or out.startswith("ERR:"):
+        log(f"[!] не удалось проверить обновления: {out[:120] if out else 'no response'}")
+        return None
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception as e:
+        data = json.loads(out.splitlines()[-1])
+    except ValueError as e:
         log(f"[!] не удалось проверить обновления: {e}")
         return None
-    tag = (data.get("tag_name") or "").lstrip("v")
-    log(f"[i] текущая версия: {VERSION}  ·  последний релиз: {data.get('tag_name') or '?'}")
+    tag = (data.get("tag") or "").lstrip("v")
+    log(f"[i] текущая версия: {VERSION}  ·  последний релиз: {data.get('tag') or '?'}")
 
     def parse(v):
         return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
@@ -598,8 +608,10 @@ def check_update(log=print):
     if not tag or parse(tag) <= parse(VERSION):
         log("[i] обновлений нет")
         return {}
-    assets = {a.get("name"): a.get("browser_download_url") for a in (data.get("assets") or [])}
-    info = {"tag": data.get("tag_name"), "url": data.get("html_url"), "assets": assets}
+    assets = {}
+    for a in (data.get("assets") or []):
+        assets[a.get("name")] = a.get("url")
+    info = {"tag": data.get("tag"), "url": data.get("url"), "assets": assets}
     log(f"[+] доступно обновление: {info['tag']} -> {info['url']}")
     return info
 
@@ -612,14 +624,21 @@ def download_update(info, log=print):
     dst = os.path.join(os.path.expanduser("~"), "Downloads", f"acciving_spoofer_{info.get('tag', 'new')}.exe")
     try:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        req = urllib.request.Request(url, headers={"User-Agent": "acciving-spoofer"})
-        with urllib.request.urlopen(req, timeout=120) as resp, open(dst, "wb") as f:
-            shutil.copyfileobj(resp, f)
+    except OSError:
+        pass
+    ps = (
+        "$ProgressPreference='SilentlyContinue'; try { "
+        "Invoke-WebRequest -Uri '" + str(url).replace("'", "''") + "' -OutFile '" + dst.replace("'", "''") + "' "
+        "-Headers @{ 'User-Agent'='acciving-spoofer' } -UseBasicParsing -TimeoutSec 120; Write-Output 'OK' "
+        "} catch { Write-Output ('ERR: ' + $_.Exception.Message) }"
+    )
+    r = _ps(ps, timeout=180)
+    out = (r.stdout or "").strip() if r else ""
+    if "OK" in out and os.path.exists(dst):
         log(f"[+] скачано: {dst}")
         return dst
-    except Exception as e:
-        log(f"[!] скачивание не удалось: {e}")
-        return False
+    log(f"[!] скачивание не удалось: {out[:140]}")
+    return False
 
 
 # ---------------------------------------------------------------- storage extras (SCSI / volume GUID)
@@ -756,12 +775,12 @@ def _spoof_scsi_enum(log):
 
 
 def secrets_choice(seq):
-    import secrets as _s
+    import acciving_rng as _s
     return _s.choice(seq)
 
 
 def secrets_token(n):
-    import secrets as _s
+    import acciving_rng as _s
     return _s.token_hex((n + 1) // 2)[:n].upper()
 
 
@@ -1407,7 +1426,7 @@ _CODENAME_B = ["ZERO", "VOID", "PULSE", "CORE", "WOLF", "HAWK", "DRIFT", "NOVA",
 
 
 def codename():
-    import secrets as _s
+    import acciving_rng as _s
     return f"{_s.choice(_CODENAME_A)}-{_s.choice(_CODENAME_B)}-{_s.token_hex(2).upper()}"
 
 
