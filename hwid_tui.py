@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Acciving Spoofer — interactive cmd interface (v4)."""
+"""Acciving Spoofer — interactive cmd interface (v5)."""
 
 import ctypes
 import os
@@ -57,10 +57,40 @@ C = {
     "red": _fg(248, 113, 113),
 }
 
+THEMES = {
+    "cyan": {
+        "cyan": (45, 212, 191), "sky": (56, 189, 248), "blue": (96, 165, 250),
+        "violet": (139, 128, 255), "purple": (168, 85, 247),
+    },
+    "violet": {
+        "cyan": (167, 139, 250), "sky": (192, 132, 252), "blue": (139, 92, 246),
+        "violet": (217, 70, 239), "purple": (232, 121, 249),
+    },
+    "green": {
+        "cyan": (74, 222, 128), "sky": (52, 211, 153), "blue": (45, 212, 191),
+        "violet": (110, 231, 183), "purple": (16, 185, 129),
+    },
+    "amber": {
+        "cyan": (251, 191, 36), "sky": (253, 224, 71), "blue": (245, 158, 11),
+        "violet": (249, 115, 22), "purple": (251, 146, 60),
+    },
+}
+
 GRADIENT = [
     (45, 212, 191), (56, 189, 248), (96, 165, 250), (129, 140, 248),
     (139, 128, 255), (167, 139, 250), (168, 85, 247), (192, 132, 252),
 ]
+
+
+def _apply_theme(name):
+    global GRADIENT
+    pal = THEMES.get(name) or THEMES["cyan"]
+    for key, rgb in pal.items():
+        C[key] = _fg(*rgb)
+    GRADIENT = [
+        pal["cyan"], pal["sky"], pal["blue"], pal["violet"], pal["purple"],
+        pal["violet"], pal["purple"], pal["sky"],
+    ]
 
 
 def paint(text, color, bold=False):
@@ -97,12 +127,10 @@ _ALL = {
 PRESETS = {
     "eac": {
         "label": "EAC ban",
-        "desc": "all user-mode ids: guids, mac, volume, disk, pci, edid, cpu",
         "components": dict(_ALL),
     },
     "steam": {
         "label": "Steam",
-        "desc": "machine id · MAC · volume · disk · CPU",
         "components": {
             "guids": True, "mac": True, "volume": True, "disk": True,
             "pci": False, "monitor": False, "cpu": True,
@@ -110,7 +138,6 @@ PRESETS = {
     },
     "hwid": {
         "label": "HWID",
-        "desc": "MAC · volumes · disk GUID · PCI · EDID · CPU",
         "components": {
             "guids": False, "mac": True, "volume": True, "disk": True,
             "pci": True, "monitor": True, "cpu": True,
@@ -118,7 +145,6 @@ PRESETS = {
     },
     "privacy": {
         "label": "Privacy",
-        "desc": "windows registry ids only",
         "components": {
             "guids": True, "mac": False, "volume": False, "disk": False,
             "pci": False, "monitor": False, "cpu": False,
@@ -126,18 +152,39 @@ PRESETS = {
     },
     "custom": {
         "label": "Custom",
-        "desc": "pick components manually on the next screen",
         "components": dict(_ALL),
     },
 }
 
-TARGET_MENU = [
-    ("1", "eac"),
-    ("2", "steam"),
-    ("3", "hwid"),
-    ("4", "privacy"),
-    ("5", "custom"),
+# This is the launch menu: presets 1-5 + all functions right on it.
+MENU_ITEMS = [
+    ("1", "EAC ban", "all user-mode ids"),
+    ("2", "Steam", "machine id, mac, vol"),
+    ("3", "HWID", "mac, disk, pci, edid"),
+    ("4", "Privacy", "registry ids only"),
+    ("5", "Custom", "pick components"),
+    ("6", "Verify", "HWID report"),
+    ("7", "History", "ghost history / diff"),
+    ("8", "Devices", "DNA, anomalies, info"),
+    ("9", "Tools", "cleaner, fx, panic"),
+    ("10", "Profiles", "identity profiles"),
+    ("11", "Health", "integrity 0-100"),
+    ("12", "Card", "HWID passport"),
+    ("13", "SysInfo", "PC summary"),
+    ("14", "Processes", "anti-cheat / games"),
+    ("15", "Network", "adapters & IP"),
+    ("16", "Baseline", "pin trusted snap"),
+    ("17", "CheckBase", "diff vs baseline"),
+    ("0", "Exit", "close the tool"),
 ]
+
+MENU_FUNCS = {
+    "6": "verify", "7": "history", "8": "devices", "9": "tools", "10": "profiles",
+    "11": "health", "12": "card", "13": "sysinfo", "14": "processes",
+    "15": "network", "16": "baseline", "17": "checkbase",
+}
+
+PRESET_BY_NUM = {"1": "eac", "2": "steam", "3": "hwid", "4": "privacy", "5": "custom"}
 
 COMPONENT_KEYS = [
     ("guids", "G", "GUIDs"),
@@ -158,7 +205,7 @@ MAIN_ACTIONS = [
     ("6", "Devices", "DNA / genealogy"),
     ("7", "Tools", "tools, cleaner, fx"),
     ("8", "Profiles", "identity profiles"),
-    ("9", "Target", "choose target"),
+    ("9", "Menu", "back to main menu"),
     ("0", "Exit", "close tool"),
 ]
 
@@ -170,7 +217,9 @@ HISTORY_ACTIONS = [
     ("5", "Devices", "appear / disappear"),
     ("6", "Anomalies", "anomaly scan"),
     ("7", "Card", "HWID passport"),
-    ("0", "Back", "return to main menu"),
+    ("8", "Baseline", "pin trusted snap"),
+    ("9", "CheckBase", "diff vs baseline"),
+    ("0", "Back", "return"),
 ]
 
 DEVICES_ACTIONS = [
@@ -179,26 +228,33 @@ DEVICES_ACTIONS = [
     ("3", "Anomalies", "inconsistency scan"),
     ("4", "Health", "integrity 0-100"),
     ("5", "ExportDNA", "DNA map -> HTML"),
-    ("0", "Back", "return to main menu"),
+    ("6", "SysInfo", "PC summary"),
+    ("7", "Processes", "anti-cheat / games"),
+    ("8", "Network", "adapters & IP"),
+    ("9", "Autostart", "startup audit"),
+    ("10", "Dossier", "full HTML report"),
+    ("0", "Back", "return"),
 ]
 
 TOOLS_ACTIONS = [
     ("1", "Verify", "HWID report"),
-    ("2", "Cleaner", "prefetch/temp/dns"),
-    ("3", "Steam", "clean steam caches"),
-    ("4", "RestorePt", "system restore point"),
-    ("5", "ExportBak", "backup -> file"),
-    ("6", "ImportBak", "backup <- file"),
-    ("7", "Persist", "auto-reapply task"),
-    ("8", "Storage", "SCSI + volume GUID"),
-    ("9", "RestoreSt", "undo storage extras"),
-    ("10", "Update", "check GitHub release"),
-    ("11", "Card", "HWID passport"),
-    ("12", "Matrix", "matrix rain fx"),
-    ("13", "Anim", "toggle animations"),
-    ("14", "Adapters", "toggle restart"),
-    ("15", "PANIC", "full rollback + wipe"),
-    ("0", "Back", "return to main menu"),
+    ("2", "Dossier", "full HTML report"),
+    ("3", "Cleaner", "prefetch/temp/steam"),
+    ("4", "DeepSweep", "MRU/recycle/USN"),
+    ("5", "RestorePt", "system restore point"),
+    ("6", "ExportBak", "backup -> file"),
+    ("7", "ImportBak", "backup <- file"),
+    ("8", "Persist", "auto-reapply task"),
+    ("9", "Storage", "SCSI + volume GUID"),
+    ("10", "RestoreSt", "undo storage extras"),
+    ("11", "Update", "check GitHub release"),
+    ("12", "Card", "HWID passport"),
+    ("13", "Matrix", "matrix rain fx"),
+    ("14", "Anim", "toggle animations"),
+    ("15", "Theme", "cycle UI theme"),
+    ("16", "Adapters", "toggle restart"),
+    ("17", "PANIC", "full rollback + wipe"),
+    ("0", "Back", "return"),
 ]
 
 PROFILE_ACTIONS = [
@@ -207,7 +263,7 @@ PROFILE_ACTIONS = [
     ("3", "List", "show profiles"),
     ("4", "NewID", "new codename identity"),
     ("5", "Delete", "delete profile"),
-    ("0", "Back", "return to main menu"),
+    ("0", "Back", "return"),
 ]
 
 HOTKEYS = {"g": "guids", "m": "mac", "v": "volume", "d": "disk", "p": "pci", "e": "monitor", "c": "cpu"}
@@ -227,22 +283,21 @@ def _compact_art():
     if acciving_logo is None:
         return None, 0
     try:
-        art = acciving_logo.compact_lines(color=COLORS_ON)
-        return art, acciving_logo.COMPACT_W
+        return acciving_logo.compact_lines(color=COLORS_ON), acciving_logo.COMPACT_W
     except Exception:
         return None, 0
 
 
-def _info_lines(state, target_screen=False):
+def _info_lines(state, menu_screen=False):
     rows = [""] * 13
     if COLORS_ON:
-        title = gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v4.0", "cyan")
+        title = gradient("ACCIVING") + paint(" SPOOFER", "white", True) + paint("  v5.0", "cyan")
     else:
-        title = "ACCIVING SPOOFER  v4.0"
+        title = "ACCIVING SPOOFER  v5.0"
     rows[1] = title
     rows[2] = paint("by visualeng", "dim")
     rows[3] = paint("github.com/visualeng/acciving-spoofer", "dim")
-    if target_screen:
+    if menu_screen:
         rows[5] = paint("what are we spoofing?", "cyan", True)
     else:
         rows[5] = paint("target: ", "dim") + paint(PRESETS[state["target"]]["label"], "cyan", True)
@@ -250,8 +305,8 @@ def _info_lines(state, target_screen=False):
     return rows
 
 
-def _header(state, target_screen=False):
-    info = _info_lines(state, target_screen)
+def _header(state, menu_screen=False):
+    info = _info_lines(state, menu_screen)
     art, aw = _compact_art()
     if art and len(art) == len(info):
         return ["  " + pad(art[i], aw) + "   " + info[i] for i in range(len(info))]
@@ -313,7 +368,6 @@ def _clear():
 
 
 def _menu_rows(items):
-    """Компактные двухколоночные строки меню (влезает в 72 символа)."""
     cells = []
     for num, label, desc in items:
         cell = pad(
@@ -328,20 +382,15 @@ def _menu_rows(items):
     return rows
 
 
-def _render_menu(state, title, items, hint, target_mode=False, two_col=True):
+def _render_menu(state, title, items, hint, menu_screen=False, two_col=True):
     _clear()
-    lines = _header(state, target_screen=target_mode)
+    lines = _header(state, menu_screen=menu_screen)
     lines.append("  " + paint("─" * W, "dim"))
     lines.append(_status_bar(state))
-    if two_col:
-        rows = _menu_rows(items)
-    else:
-        rows = []
-        for num, label, desc in items:
-            rows.append(
-                " " + paint(num.rjust(2), "cyan", True) + "  "
-                + paint(label.ljust(10), "white") + paint(desc, "dim")
-            )
+    rows = _menu_rows(items) if two_col else [
+        " " + paint(num.rjust(2), "cyan", True) + "  " + paint(label[:10].ljust(10), "white") + paint(desc[:20], "dim")
+        for num, label, desc in items
+    ]
     lines.extend(box(title, rows, "cyan"))
     lines.append("  " + paint(hint, "dim"))
     sys.stdout.write("\n".join(lines) + "\n")
@@ -464,7 +513,6 @@ def _boot_stage_index(pct):
 
 
 def boot_animation():
-    """Загрузочная ASCII-анимация: ~3.8 c, шаг прогресса 5%."""
     if not COLORS_ON or os.environ.get("ACCIVING_NO_ANIM"):
         return
     if acciving_logo is None or not hasattr(acciving_logo, "ASCII_CHARS"):
@@ -492,7 +540,7 @@ def boot_animation():
                 "\n   " + bar + paint(f"  {pct:3d}%", "white")
                 + paint(f"  {status_text}...", "dim") + "\n\n"
             )
-            done = [text for threshold, text in BOOT_STAGES[:idx] if threshold > 0 or idx > 0]
+            done = [text for threshold, text in BOOT_STAGES[:idx]]
             for text in done[-4:]:
                 sys.stdout.write("   " + paint("[ok]", "green") + " " + paint(text, "white") + "\n")
             sys.stdout.flush()
@@ -534,10 +582,7 @@ def matrix_rain(seconds=2.6):
                 line = []
                 for x in range(cols):
                     ch = grid[y][x]
-                    if ch == " ":
-                        line.append(" ")
-                    else:
-                        line.append(paint(ch, colors[y][x] or "green"))
+                    line.append(" " if ch == " " else paint(ch, colors[y][x] or "green"))
                 out.append("".join(line))
             sys.stdout.write("\x1b[2J\x1b[3J\x1b[H" + "\n".join(out))
             sys.stdout.flush()
@@ -585,6 +630,12 @@ def action_spoof(state):
     if not comps:
         lines.append("[!] no components selected — toggle G / M / V / D / P / E / C")
         return lines
+    try:
+        ac = ops.anticheat_running()
+        if ac:
+            lines.append(f"[!] RUNNING: {', '.join(ac)} — закрой игру/античит перед Spoof!")
+    except Exception:
+        pass
     if hw.is_admin():
         try:
             sid = hist.take_snapshot("pre-spoof")
@@ -790,22 +841,29 @@ def show_genealogy(state):
 
 def run_tool(choice, state):
     import acciving_ops as ops
+    import acciving_history as hist
     lines = []
     if choice == "1":
         ops.run_verify(log=lines.append)
     elif choice == "2":
+        path = hist.export_dossier()
+        lines = [f"[+] dossier: {path}" if path else "[!] dossier failed"]
+    elif choice == "3":
         show_lines(["[i] cleaning prefetch / temp / recent / WER / DNS cache / Steam cache..."])
         ops.clean_traces(log=lines.append, steam=True)
-    elif choice == "3":
-        ops.clean_steam(log=lines.append)
     elif choice == "4":
-        ops.create_restore_point(log=lines.append)
+        if not _confirm("deep sweep: MRU, recycle bin, ARP, USN journal, temp, Steam?"):
+            return
+        lines = []
+        ops.deep_clean(log=lines.append)
     elif choice == "5":
-        ops.export_backup(log=lines.append)
+        ops.create_restore_point(log=lines.append)
     elif choice == "6":
+        ops.export_backup(log=lines.append)
+    elif choice == "7":
         path = _ask_text("backup json path")
         ops.import_backup(path, log=lines.append)
-    elif choice == "7":
+    elif choice == "8":
         ok, _text = ops.persistence_status()
         lines.append(f"[i] persistence task: {'installed' if ok else 'not installed'}")
         lines.append(f"[i] command: {ops.persistence_command()}")
@@ -819,13 +877,13 @@ def run_tool(choice, state):
         if not lines2:
             return
         lines = lines2
-    elif choice == "8":
+    elif choice == "9":
         show_lines(["[i] rotating SCSI Enum keys and volume GUIDs for NON-boot volumes..."])
         ops.spoof_storage_extras(log=lines.append)
-    elif choice == "9":
+    elif choice == "10":
         show_lines(["[i] restoring storage extras..."])
         ops.restore_storage_extras(log=lines.append)
-    elif choice == "10":
+    elif choice == "11":
         info = ops.check_update(log=lines.append)
         if info:
             show_lines(lines)
@@ -836,23 +894,32 @@ def run_tool(choice, state):
             return
         if not lines:
             lines = ["[i] no update info"]
-    elif choice == "11":
+    elif choice == "12":
         lines = []
         ops.hwid_card(log=lines.append)
         show_lines(lines)
         return
-    elif choice == "12":
+    elif choice == "13":
         matrix_rain()
         return
-    elif choice == "13":
+    elif choice == "14":
         cfg = ops.load_config()
         cfg["anim"] = not cfg.get("anim", True)
         ops.save_config(cfg)
         lines = [f"[i] animations: {'on' if cfg['anim'] else 'off'}"]
-    elif choice == "14":
+    elif choice == "15":
+        cfg = ops.load_config()
+        order = list(THEMES)
+        cur = cfg.get("theme", "cyan")
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "cyan"
+        cfg["theme"] = nxt
+        ops.save_config(cfg)
+        _apply_theme(nxt)
+        lines = [f"[i] theme: {nxt}"]
+    elif choice == "16":
         state["restart"] = not state["restart"]
         return
-    elif choice == "15":
+    elif choice == "17":
         if not _confirm("PANIC: restore everything, drop persistence and clean traces?"):
             return
         lines = []
@@ -900,7 +967,7 @@ def main():
 
     if os.name == "nt":
         try:
-            ctypes.windll.kernel32.SetConsoleTitleW("Acciving Spoofer v4.0.0")
+            ctypes.windll.kernel32.SetConsoleTitleW("Acciving Spoofer v5.0.0")
         except Exception:
             pass
 
@@ -918,6 +985,12 @@ def main():
         except Exception:
             pass
 
+    try:
+        import acciving_ops as _ops
+        _apply_theme(_ops.load_config().get("theme", "cyan"))
+    except Exception:
+        pass
+
     boot_animation()
 
     state = {
@@ -925,30 +998,32 @@ def main():
         "components": dict(PRESETS["eac"]["components"]),
         "custom": None,
         "restart": True,
+        "return_to": "menu",
     }
-    screen = "target"
+    screen = "menu"
     main_hint = "press a number  ·  G M V D P E C toggles  ·  B U T kernel pack (soon)"
-
-    target_items = []
-    for num, key in TARGET_MENU:
-        target_items.append((num, PRESETS[key]["label"], PRESETS[key]["desc"]))
-    target_items.append(("0", "Exit", "close the tool"))
+    menu_hint = "press a number  ·  1-5 select target  ·  6-17 tools"
 
     allowed_tools = {num for num, _l, _d in TOOLS_ACTIONS if num != "0"}
 
     while True:
-        if screen == "target":
-            _render_menu(state, "what are we spoofing?", target_items, "press a number to choose",
-                         target_mode=True, two_col=False)
+        if screen == "menu":
+            _render_menu(state, "what are we spoofing?", MENU_ITEMS, menu_hint, menu_screen=True)
             choice = _ask()
             if choice in ("0", "q", "exit"):
                 break
-            key = dict(TARGET_MENU).get(choice)
-            if key is None:
-                show_lines(["[!] unknown choice — press 0-5"])
+            if choice in PRESET_BY_NUM:
+                apply_target(state, PRESET_BY_NUM[choice])
+                screen = "main"
                 continue
-            apply_target(state, key)
-            screen = "main"
+            func = MENU_FUNCS.get(choice)
+            if func is None:
+                show_lines(["[!] unknown choice — press 0-17"])
+                continue
+            _run_menu_func(func, state)
+            if func in ("history", "devices", "tools", "profiles"):
+                state["return_to"] = "menu"
+                screen = func
             continue
 
         if screen == "main":
@@ -984,16 +1059,11 @@ def main():
                 show_lines(lines)
             elif choice == "4":
                 show_lines(action_dry_run(state))
-            elif choice == "5":
-                screen = "history"
-            elif choice == "6":
-                screen = "devices"
-            elif choice == "7":
-                screen = "tools"
-            elif choice == "8":
-                screen = "profiles"
+            elif choice in ("5", "6", "7", "8"):
+                state["return_to"] = "main"
+                screen = {"5": "history", "6": "devices", "7": "tools", "8": "profiles"}[choice]
             elif choice == "9":
-                screen = "target"
+                screen = "menu"
             else:
                 show_lines(["[!] unknown choice — press 0-9 or G / M / V / D / P / E / C"])
             continue
@@ -1002,7 +1072,7 @@ def main():
             _render_menu(state, "ghost history", HISTORY_ACTIONS, "press a number to choose")
             choice = _ask()
             if choice in ("0", "q", "b"):
-                screen = "main"
+                screen = state.get("return_to") or "menu"
             elif choice == "1":
                 import acciving_history as hist
                 label = _ask_text("snapshot label", "manual")
@@ -1023,6 +1093,17 @@ def main():
                 lines = []
                 ops.hwid_card(log=lines.append)
                 show_lines(lines)
+            elif choice == "8":
+                import acciving_history as hist
+                snaps = hist.list_snapshots()
+                if not snaps:
+                    show_lines(["[i] no snapshots yet — take one first"])
+                else:
+                    sid = hist.set_baseline(snaps[-1]["id"])
+                    show_lines([f"[+] baseline pinned: snapshot #{sid}"])
+            elif choice == "9":
+                import acciving_history as hist
+                show_lines(hist.baseline_diff_lines())
             else:
                 show_lines(["[!] unknown choice"])
             continue
@@ -1031,7 +1112,7 @@ def main():
             _render_menu(state, "devices & diagnostics", DEVICES_ACTIONS, "press a number to choose")
             choice = _ask()
             if choice in ("0", "q", "b"):
-                screen = "main"
+                screen = state.get("return_to") or "menu"
             elif choice == "1":
                 show_dna_map(state)
             elif choice == "2":
@@ -1045,6 +1126,24 @@ def main():
                 import acciving_history as hist
                 path = hist.export_dna_html()
                 show_lines([f"[+] dna map: {path}" if path else "[!] no snapshot"])
+            elif choice == "6":
+                import acciving_ops as ops
+                show_lines(ops.system_info_lines())
+            elif choice == "7":
+                import acciving_ops as ops
+                lines = []
+                ops.process_audit(log=lines.append)
+                show_lines(lines)
+            elif choice == "8":
+                import acciving_ops as ops
+                show_lines(ops.network_info_lines())
+            elif choice == "9":
+                import acciving_ops as ops
+                show_lines(ops.autostart_lines())
+            elif choice == "10":
+                import acciving_history as hist
+                path = hist.export_dossier()
+                show_lines([f"[+] dossier: {path}" if path else "[!] dossier failed"])
             else:
                 show_lines(["[!] unknown choice"])
             continue
@@ -1053,7 +1152,7 @@ def main():
             _render_menu(state, "tools", TOOLS_ACTIONS, "press a number to choose")
             choice = _ask()
             if choice in ("0", "q", "b"):
-                screen = "main"
+                screen = state.get("return_to") or "menu"
             elif choice in allowed_tools:
                 run_tool(choice, state)
             else:
@@ -1064,7 +1163,7 @@ def main():
             _render_menu(state, "identity profiles", PROFILE_ACTIONS, "press a number to choose")
             choice = _ask()
             if choice in ("0", "q", "b"):
-                screen = "main"
+                screen = state.get("return_to") or "menu"
             elif choice in ("1", "2", "3", "4", "5"):
                 lines = []
                 run_profile_action(choice, state, lines)
@@ -1072,6 +1171,40 @@ def main():
             else:
                 show_lines(["[!] unknown choice"])
             continue
+
+
+def _run_menu_func(func, state):
+    import acciving_history as hist
+    import acciving_ops as ops
+    if func == "verify":
+        lines = []
+        ops.run_verify(log=lines.append)
+        show_lines(lines)
+    elif func == "health":
+        show_lines(hist.health_lines())
+    elif func == "card":
+        lines = []
+        ops.hwid_card(log=lines.append)
+        show_lines(lines)
+    elif func == "sysinfo":
+        show_lines(ops.system_info_lines())
+    elif func == "processes":
+        lines = []
+        ops.process_audit(log=lines.append)
+        show_lines(lines)
+    elif func == "network":
+        show_lines(ops.network_info_lines())
+    elif func == "baseline":
+        snaps = hist.list_snapshots()
+        if not snaps:
+            sid = hist.take_snapshot("baseline")
+            hist.set_baseline(sid)
+            show_lines([f"[+] snapshot #{sid} saved and pinned as baseline"])
+        else:
+            sid = hist.set_baseline(snaps[-1]["id"])
+            show_lines([f"[+] baseline pinned: snapshot #{sid} ({snaps[-1]['ts']})"])
+    elif func == "checkbase":
+        show_lines(hist.baseline_diff_lines())
 
 
 if __name__ == "__main__":
