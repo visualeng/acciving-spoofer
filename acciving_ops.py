@@ -20,7 +20,7 @@ from datetime import datetime
 import hwid_spoofer as hw
 
 APP_NAME = "Acciving"
-VERSION = "5.0.0"
+VERSION = "6.0.0"
 REPO = "visualeng/acciving-spoofer"
 TASK_NAME = "AccivingSpooferReapply"
 HKLM = winreg.HKEY_LOCAL_MACHINE
@@ -885,6 +885,270 @@ def restore_storage_extras(log=print):
     return ok
 
 
+# ---------------------------------------------------------------- kernel pack (user-mode side)
+
+DRIVER_NAME = "AccivingKernel"
+DRIVER_SYS_DST = r"C:\Windows\System32\drivers\acciving_kernel.sys"
+ACC_PING_IOCTL = 0x00222000
+
+
+def _driver_sys_path():
+    cands = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        cands.append(os.path.join(meipass, "acciving_kernel.sys"))
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands.append(os.path.join(here, "acciving_kernel.sys"))
+    cands.append(os.path.join(here, "dist", "acciving_kernel.sys"))
+    cands.append(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "acciving_kernel.sys"))
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def kernel_status():
+    import struct
+    from ctypes import wintypes
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        ]
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.DeviceIoControl.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+            wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+        ]
+        k32.DeviceIoControl.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k32.CreateFileW(r"\\.\AccivingKernel", 0xC0000000, 3, None, 3, 0, None)
+        if not h or h == ctypes.c_void_p(-1).value:
+            return None
+        try:
+            buf = ctypes.create_string_buffer(24)
+            ret = wintypes.DWORD(0)
+            ok = k32.DeviceIoControl(h, ACC_PING_IOCTL, None, 0, buf, 24, ctypes.byref(ret), None)
+            if not ok or ret.value < 24:
+                return None
+            magic, version, hooked, reason, disks, seed = struct.unpack("<6I", buf.raw[:24])
+            if magic != 0x41434356:
+                return None
+            return {"version": version, "smbios": bool(hooked), "hook_reason": reason, "disks": disks, "seed": seed}
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return None
+
+
+def install_kernel_driver(log=print, quiet=False):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    st = kernel_status()
+    if st:
+        log(f"[i] kernel driver already loaded: smbios={'on' if st['smbios'] else 'off'} disks={st['disks']}")
+        return True
+    src = _driver_sys_path()
+    if not src:
+        log("[!] acciving_kernel.sys не найден (рядом с exe / в сборке)")
+        return False
+    try:
+        os.makedirs(os.path.dirname(DRIVER_SYS_DST), exist_ok=True)
+        shutil.copyfile(src, DRIVER_SYS_DST)
+    except OSError as e:
+        log(f"[!] не удалось скопировать драйвер: {e}")
+        return False
+    for args in (["sc.exe", "stop", DRIVER_NAME], ["sc.exe", "delete", DRIVER_NAME]):
+        try:
+            subprocess.run(args, capture_output=True, timeout=20)
+        except Exception:
+            pass
+    r = subprocess.run(
+        ["sc.exe", "create", DRIVER_NAME, "type=", "kernel", "start=", "demand",
+         "binPath=", DRIVER_SYS_DST, "DisplayName=", "Acciving Kernel Pack"],
+        capture_output=True, text=True, encoding="mbcs", errors="replace", timeout=20,
+    )
+    if r.returncode != 0:
+        log(f"[!] sc create: {((r.stdout or '') + (r.stderr or '')).strip()[:200]}")
+        return False
+    r = subprocess.run(
+        ["sc.exe", "start", DRIVER_NAME], capture_output=True, text=True,
+        encoding="mbcs", errors="replace", timeout=40,
+    )
+    if r.returncode != 0:
+        out = ((r.stdout or "") + (r.stderr or "")).strip()
+        log(f"[!] драйвер не запустился: {out[:220]}")
+        log("[i] код 577 = нет подписи: Kernel -> TestSign (bcdedit testsigning on) + перезагрузка (Secure Boot выкл.)")
+        return False
+    st = kernel_status()
+    if not st:
+        log("[!] драйвер не отвечает на ping (sc query AccivingKernel)")
+        return False
+    reasons = {
+        0: "ok", 1: "export not found", 2: "HVCI / memory integrity is on - hook skipped",
+        3: "unsupported prologue", 4: "pool alloc failed",
+    }
+    log(f"[+] kernel pack loaded: smbiosHook={'ON' if st['smbios'] else 'OFF'} ({reasons.get(st['hook_reason'], st['hook_reason'])})  diskFilters={st['disks']}")
+    return True
+
+
+def uninstall_kernel_driver(log=print):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    for args in (["sc.exe", "stop", DRIVER_NAME], ["sc.exe", "delete", DRIVER_NAME]):
+        try:
+            subprocess.run(args, capture_output=True, timeout=30)
+        except Exception:
+            pass
+    try:
+        os.remove(DRIVER_SYS_DST)
+    except OSError:
+        pass
+    log("[+] kernel driver stopped and removed")
+    return True
+
+
+def enable_test_signing(log=print):
+    if not hw.is_admin():
+        log("[!] нужны права администратора")
+        return False
+    r = subprocess.run(
+        ["bcdedit", "/set", "testsigning", "on"], capture_output=True, text=True,
+        encoding="mbcs", errors="replace", timeout=20,
+    )
+    out = ((r.stdout or "") + (r.stderr or "")).strip()
+    if r.returncode == 0:
+        log("[+] testsigning ON — перезагрузи Windows (Secure Boot в BIOS/UEFI должен быть выключен)")
+        return True
+    log(f"[!] bcdedit: {out[:200]}")
+    return False
+
+
+def read_smbios_raw():
+    from ctypes import wintypes
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetSystemFirmwareTable.argtypes = [wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        k32.GetSystemFirmwareTable.restype = wintypes.UINT
+        sig = 0x52534D42
+        size = k32.GetSystemFirmwareTable(sig, 0, None, 0)
+        if not size:
+            return None
+        buf = ctypes.create_string_buffer(size)
+        n = k32.GetSystemFirmwareTable(sig, 0, buf, size)
+        return buf.raw[:n] if n else None
+    except Exception:
+        return None
+
+
+def _smbios_summary(raw):
+    out = {}
+    if not raw or len(raw) < 8:
+        return out
+    total = int.from_bytes(raw[4:8], "little")
+    table = raw[8:8 + total]
+    off = 0
+
+    def get_str(st, length, idx):
+        if not idx:
+            return ""
+        p = off + length
+        cur = 1
+        while p < len(table):
+            if table[p] == 0:
+                break
+            s = p
+            while p < len(table) and table[p] != 0:
+                p += 1
+            if cur == idx:
+                return table[s:p].decode("latin1", "replace")
+            cur += 1
+            p += 1
+        return ""
+
+    while off + 4 <= len(table):
+        typ = table[off]
+        ln = table[off + 1]
+        if ln < 4 or off + ln > len(table):
+            break
+        st = table[off:off + ln]
+        if typ == 1 and ln >= 8:
+            u = st[8:24]
+            if len(u) == 16:
+                out["uuid"] = (
+                    f"{int.from_bytes(u[0:4],'little'):08X}-{int.from_bytes(u[4:6],'little'):04X}-"
+                    f"{int.from_bytes(u[6:8],'little'):04X}-{u[8]:02X}{u[9]:02X}-{u[10:16].hex().upper()}"
+                )
+            out["system_serial"] = get_str(st, ln, st[7])
+            out["system_product"] = get_str(st, ln, st[5])
+        elif typ == 2 and ln >= 8:
+            out["board_serial"] = get_str(st, ln, st[7])
+        elif typ == 17 and ln >= 0x1B:
+            out.setdefault("memory_serials", []).append(get_str(st, ln, st[0x18]))
+        p = off + ln
+        while p + 1 < len(table) and not (table[p] == 0 and table[p + 1] == 0):
+            p += 1
+        p += 2
+        if p <= off or p > len(table):
+            break
+        off = p
+    return out
+
+
+def kernel_status_lines():
+    lines = []
+    st = kernel_status()
+    if st:
+        reasons = {0: "ok", 1: "export not found", 2: "HVCI on", 3: "prologue unsupported", 4: "pool fail"}
+        lines.append(
+            f"[+] kernel driver: v{st['version']} · SMBIOS hook={'ON' if st['smbios'] else 'OFF'} "
+            f"({reasons.get(st['hook_reason'], st['hook_reason'])}) · disk filters={st['disks']} · seed={st['seed']:08X}"
+        )
+    else:
+        lines.append("[i] kernel driver: not loaded (Kernel -> Install; нужна подпись/тест-режим)")
+    try:
+        r = subprocess.run(["sc.exe", "query", DRIVER_NAME], capture_output=True, text=True,
+                           encoding="mbcs", errors="replace", timeout=15)
+        if r.returncode == 0:
+            for ln in (r.stdout or "").splitlines():
+                if "STATE" in ln.upper() or "СОСТОЯНИЕ" in ln.upper():
+                    lines.append(f"[i] service: {ln.strip()}")
+    except Exception:
+        pass
+    return lines
+
+
+def kernel_verify_lines():
+    lines = kernel_status_lines()
+    raw = read_smbios_raw()
+    summ = _smbios_summary(raw) if raw else {}
+    if summ:
+        lines.append(f"[i] GetSystemFirmwareTable RSMB -> UUID: {summ.get('uuid')}")
+        lines.append(f"[i] RSMB -> system product: {summ.get('system_product')} / serial: {summ.get('system_serial')}")
+        lines.append(f"[i] RSMB -> board serial: {summ.get('board_serial')}")
+        mem = summ.get("memory_serials") or []
+        if mem:
+            lines.append(f"[i] RSMB -> memory serials: {', '.join(mem[:4])}")
+    else:
+        lines.append("[!] не удалось прочитать SMBIOS через GetSystemFirmwareTable")
+    try:
+        data = _ps_json(
+            "@{disk=(Get-CimInstance Win32_DiskDrive | Select-Object -First 1 -ExpandProperty SerialNumber); "
+            "model=(Get-CimInstance Win32_DiskDrive | Select-Object -First 1 -ExpandProperty Model); "
+            "uuid=(Get-CimInstance Win32_ComputerSystemProduct).UUID; "
+            "bios=(Get-CimInstance Win32_BIOS).SerialNumber} | ConvertTo-Json -Compress"
+        )
+        if isinstance(data, dict):
+            lines.append(f"[i] Win32_DiskDrive: {data.get('model')} serial={data.get('disk')}")
+            lines.append(f"[i] WMI SMBIOS UUID: {data.get('uuid')}  bios serial={data.get('bios')}")
+    except Exception:
+        pass
+    return lines
+
+
 # ---------------------------------------------------------------- process guard / info / sweep
 
 AC_KEYWORDS = [
@@ -1115,6 +1379,25 @@ def deep_clean(log=print):
     clean_traces(log=log, steam=True)
     log("[i] deep sweep complete")
     return True
+
+
+def network_refresh(log=print):
+    """Освежает сетевые идентификаторы: DNS/ARP/NetBIOS кэши (hostname меняет компонент guids)."""
+    out = []
+    for cmd, label in (
+        (["ipconfig", "/flushdns"], "dns cache"),
+        (["netsh", "interface", "ip", "delete", "arpcache"], "arp cache"),
+        (["nbtstat", "-R"], "netbios cache"),
+    ):
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=20)
+            msg = f"[+] {label}: flushed" if r.returncode == 0 else f"[i] {label}: rc={r.returncode}"
+        except Exception as e:
+            msg = f"[i] {label}: {e}"
+        out.append(msg)
+    for line in out:
+        log(line)
+    return out
 
 
 # ---------------------------------------------------------------- fun / extra tools
