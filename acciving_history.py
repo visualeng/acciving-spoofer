@@ -137,10 +137,15 @@ def collect_snapshot():
         except OSError:
             pass
         if info:
-            snap["volumes"][drive] = {"serial": f"{info['value']:0{info['size'] * 2}X}", "fs": info["fs"]}
+            low_val = info["value"] & 0xFFFFFFFF
+            fs = info["fs"]
         else:
-            low = hw.get_volume_serial(drive)
-            snap["volumes"][drive] = {"serial": f"{low:08X}" if low is not None else None, "fs": "?"}
+            low_val = hw.get_volume_serial(drive)
+            fs = hw.get_volume_fs(drive) or "?"
+        snap["volumes"][drive] = {
+            "serial": f"{low_val:08X}" if low_val is not None else None,
+            "fs": fs,
+        }
     for path, _name, blob in hw._iter_edid_values():
         summary = hw._edid_summary(blob)
         if summary:
@@ -259,6 +264,8 @@ def diff_dicts(a, b):
     fb = flatten(b)
     diff = []
     for key in sorted(set(fa) | set(fb)):
+        if key == "collected_at":
+            continue
         if key not in fa:
             diff.append({"path": key, "change": "added", "old": None, "new": fb[key]})
         elif key not in fb:
@@ -486,7 +493,7 @@ def anomaly_lines(findings):
 
 def health_score(findings=None):
     findings = anomaly_scan() if findings is None else findings
-    penalty = {"high": 20, "warn": 8, "info": 2}
+    penalty = {"high": 12, "warn": 5, "info": 1}
     score = 100
     for f in findings:
         if f.get("title") == "No anomalies":
@@ -535,6 +542,125 @@ def export_dna_html(sid=None, path=None):
         f"<h1>Acciving Spoofer — Hardware DNA · snapshot #{sid}</h1>"
         f"<p style='color:#71717a'>{html.escape(str(snap.get('collected_at')))}</p>"
         + "".join(rows) + "</body></html>"
+    )
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(doc)
+        return path
+    except OSError:
+        return None
+
+
+# ---------------------------------------------------------------- baseline
+
+def set_baseline(sid=None):
+    snaps = list_snapshots()
+    if sid is None:
+        if not snaps:
+            return None
+        sid = snaps[-1]["id"]
+    sid = int(sid)
+    if get_snapshot(sid) is None:
+        return None
+    cfg = ops.load_config()
+    cfg["baseline_id"] = sid
+    ops.save_config(cfg)
+    return sid
+
+
+def get_baseline():
+    return ops.load_config().get("baseline_id")
+
+
+def baseline_diff_lines():
+    bid = get_baseline()
+    if not bid:
+        return ["[i] baseline not set — History -> Baseline (pins latest snapshot)"]
+    base = get_snapshot(bid)
+    if not base:
+        return [f"[!] baseline snapshot #{bid} missing"]
+    cur = collect_snapshot()
+    diff = diff_dicts(base, cur)
+    c = diff_summary(diff)
+    critical_prefixes = (
+        "registry.MachineGuid", "system.UUID", "bios.SerialNumber",
+        "baseboard.SerialNumber", "registry.SusClientId", "registry.ProductId",
+        "volumes.", "hardware_cpu.", "monitors", "network",
+    )
+    alerts = [d for d in diff if any(d["path"].startswith(p) for p in critical_prefixes)]
+    lines = [
+        f"[i] baseline: snapshot #{bid} ({base.get('collected_at')}) vs live",
+        f"[i] diff: +{c['added']} -{c['removed']} ~{c['changed']}",
+    ]
+    if alerts:
+        lines.append(f"[!] critical identity changes: {len(alerts)}")
+        for d in alerts[:20]:
+            lines.append(
+                f"    {d['change']}: {d['path']}: {_short(d['old'], 40)} -> {_short(d['new'], 40)}"
+            )
+    else:
+        lines.append("[+] critical identities match baseline")
+    lines.append(f"[i] other changes (drivers/devices/etc): {max(0, len(diff) - len(alerts))}")
+    return lines
+
+
+def export_dossier():
+    snaps = list_snapshots()
+    snap = get_snapshot(snaps[-1]["id"]) if snaps else collect_snapshot()
+    findings = anomaly_scan()
+    score = health_score(findings)
+    nodes = dna_tree(snap)
+    ops._ensure_dirs()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = os.path.join(ops.REPORTS_DIR, f"dossier_{stamp}.html")
+    sysd = snap.get("system") or {}
+    bios = snap.get("bios") or {}
+    board = snap.get("baseboard") or {}
+    cpu = (snap.get("cpu") or [{}])[0]
+    gpu = (snap.get("gpu") or [{}])[0]
+    reg = snap.get("registry") or {}
+    rows = [
+        ("Host", reg.get("ComputerName")),
+        ("MachineGuid", reg.get("MachineGuid")),
+        ("ProductId", reg.get("ProductId")),
+        ("SMBIOS UUID", sysd.get("UUID")),
+        ("System", f"{sysd.get('Vendor')} / {sysd.get('Name')}"),
+        ("BIOS", f"{bios.get('Manufacturer')} {bios.get('SMBIOSBIOSVersion')} / {bios.get('SerialNumber')}"),
+        ("Baseboard", f"{board.get('Manufacturer')} {board.get('Product')} / {board.get('SerialNumber')}"),
+        ("CPU", cpu.get("Name")),
+        ("GPU", gpu.get("Name")),
+        ("Disks", "; ".join(f"{d.get('Model')} / {d.get('SerialNumber')}" for d in (snap.get("disks") or []))),
+        ("Monitors", "; ".join(m.get("summary", "") for m in (snap.get("monitors") or []))),
+        ("Volumes", "; ".join(f"{k}: {v.get('serial')}" for k, v in (snap.get("volumes") or {}).items())),
+    ]
+    table = "".join(
+        f"<tr><td style='color:#71717a'>{html.escape(str(k))}</td><td>{html.escape(str(v))}</td></tr>"
+        for k, v in rows
+    )
+    f_html = "".join(
+        f"<div style='color:{'#f87171' if f['severity']=='high' else ('#fbbf24' if f['severity']=='warn' else '#71717a')}'>"
+        f"[{html.escape(f['severity'].upper())}] {html.escape(f['title'])}: {html.escape(str(f['detail']))}</div>"
+        for f in findings
+    )
+    dna_html = "".join(
+        f"<div style='color:{'#f87171' if st=='problem' else '#e4e4e7'}'>"
+        f"{idx:>2}. {'&nbsp;&nbsp;' * max(0, d - 1)}{'└─ ' if d else ''}{html.escape(str(label))} "
+        f"<span style='color:#71717a'>— {html.escape(str(detail))}</span></div>"
+        for idx, (d, label, detail, st) in enumerate(nodes, 1)
+    )
+    doc = (
+        "<!doctype html><html><head><meta charset='utf-8'><title>Acciving Dossier</title><style>"
+        "body{background:#0b0b0f;color:#e4e4e7;font-family:Consolas,monospace;padding:24px;font-size:13px}"
+        "h1{font-size:20px;color:#2dd4bf}h2{font-size:15px;color:#2dd4bf;margin-top:22px}"
+        "table{border-collapse:collapse}td{border:1px solid #27272a;padding:4px 8px;vertical-align:top}"
+        "</style></head><body>"
+        f"<h1>Acciving Spoofer — Full Dossier</h1>"
+        f"<p style='color:#71717a'>{html.escape(datetime.now().isoformat(timespec='seconds'))} · "
+        f"integrity {score}/100</p>"
+        f"<h2>Identity</h2><table>{table}</table>"
+        f"<h2>Anomalies ({len(findings)})</h2>{f_html}"
+        f"<h2>Hardware DNA</h2>{dna_html}"
+        "</body></html>"
     )
     try:
         with open(path, "w", encoding="utf-8") as f:
