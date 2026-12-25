@@ -517,7 +517,23 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
         if (va >= img.size()) continue;
         if (va + vsize > img.size()) vsize = (uint32_t)img.size() - va;
         DWORD oldp = 0;
-        VirtualProtectEx(hProc, (LPVOID)(base + va), vsize ? vsize : 1, protect_for_section(sec[i].Characteristics), &oldp);
+        DWORD prot = protect_for_section(sec[i].Characteristics);
+        BOOL vp = VirtualProtectEx(hProc, (LPVOID)(base + va), vsize ? vsize : 1, prot, &oldp);
+        if (!vp && g_verbose) {
+            wprintf(L"    VirtualProtectEx sec %u va=0x%X vsize=0x%X prot=0x%lX failed: %lu\n",
+                    i, va, vsize, prot, GetLastError());
+        }
+    }
+    if (g_verbose) {
+        unsigned char rb[32] = {0};
+        uint32_t ent = nt.OptionalHeader.AddressOfEntryPoint;
+        if (rpm(hProc, base + ent, rb, 16)) {
+            wprintf(L"    entry 0x%llX bytes:", (unsigned long long)(base + ent));
+            for (int i = 0; i < 16; i++) wprintf(L" %02X", rb[i]);
+            wprintf(L"\n");
+        } else {
+            wprintf(L"    entry rpm failed: %lu\n", GetLastError());
+        }
     }
     // TLS callbacks (if any)
     auto& tlsDir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
