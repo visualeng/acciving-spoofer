@@ -91,12 +91,20 @@ acciving_spoofer.exe --reapply
 
 ## Acciving Injector (Windows x64)
 
-Отдельный `acciving_injector.exe` (исходник `injector/acciving_injector.cpp`, сборка MSVC в CI, smoke-тесты на реальной инъекции в `injector/`):
+Отдельный **GUI-приложение** `acciving_injector.exe` (исходник `injector/acciving_injector.cpp`, Win32 GUI, сборка MSVC в CI, smoke-тесты на реальной инъекции в `injector/`). Запуск без аргументов открывает окно с меню:
+
+- PROCESS — выпадающий список процессов (кнопка Refresh), можно ввести PID или имя вручную
+- PAYLOAD DLL — путь к DLL + Browse...
+- METHOD — Classic (LoadLibraryW) / Manual map (stealth) / Module stomp + hijack
+- STOMP MODULE — модуль для stomp (по умолчанию `dbghelp.dll`)
+- чекбоксы `Erase PE headers` и `Verbose log`
+- кнопка **INJECT** и лог-консоль с результатом
+
+CLI-режим для автоматизации (тот же exe, без окна):
 
 ```powershell
 acciving_injector.exe --pid 1234 --dll C:\path\payload.dll --method manual [--erase-headers] [--verbose]
 acciving_injector.exe --proc game.exe --dll C:\path\payload.dll --method stomp [--stomp-module dbghelp.dll]
-acciving_injector.exe                # интерактивное меню
 ```
 
 - `classic` — `LoadLibraryW` в удалённом потоке.
