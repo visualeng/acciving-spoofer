@@ -573,17 +573,31 @@ static DWORD pick_thread(DWORD pid) {
     if (snap == INVALID_HANDLE_VALUE) return 0;
     THREADENTRY32 te{};
     te.dwSize = sizeof(te);
-    DWORD tid = 0;
+    DWORD best = 0;
+    unsigned long long bestScore = 0;
     if (Thread32First(snap, &te)) {
         do {
-            if (te.th32OwnerProcessID == pid) {
-                tid = te.th32ThreadID;
-                break;
+            if (te.th32OwnerProcessID != pid) continue;
+            if (!best) best = te.th32ThreadID;
+            HANDLE th = OpenThread(THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
+            if (th) {
+                FILETIME c{}, e{}, k{}, u{};
+                if (GetThreadTimes(th, &c, &e, &k, &u)) {
+                    ULARGE_INTEGER uk, uu;
+                    uk.LowPart = k.dwLowDateTime; uk.HighPart = k.dwHighDateTime;
+                    uu.LowPart = u.dwLowDateTime; uu.HighPart = u.dwHighDateTime;
+                    unsigned long long score = uk.QuadPart + uu.QuadPart;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = te.th32ThreadID;
+                    }
+                }
+                CloseHandle(th);
             }
         } while (Thread32Next(snap, &te));
     }
     CloseHandle(snap);
-    return tid;
+    return best;
 }
 
 /* Executes fn(base, 1, 0) on an existing thread (no new thread => no loader thread-attach
@@ -629,7 +643,7 @@ static bool hijack_call(HANDLE hProc, DWORD pid, uint64_t stubAddr, uint64_t ima
             ctx.Rip = stubAddr;
             if (SetThreadContext(th, &ctx)) {
                 ResumeThread(th);
-                Sleep(350);
+                Sleep(500);
                 ok = true;
                 if (result_code) *result_code = 1;
                 if (g_verbose) wprintf(L"    hijack tid=%lu origRip=0x%llX fn=0x%llX\n", tid, (unsigned long long)origRip, (unsigned long long)fnAddr);
