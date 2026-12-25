@@ -20,6 +20,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <commdlg.h>
+#include <commctrl.h>
 #include <vector>
 #include <string>
 #include <cstdio>
@@ -907,16 +908,26 @@ static int run_cli(const std::vector<std::wstring>& args) {
 
 /* ================================================================ GUI */
 
-#define IDC_PROC 101
-#define IDC_DLL 102
-#define IDC_METHOD 103
-#define IDC_STOMP 104
-#define IDC_ERASE 105
-#define IDC_VERBOSE 106
-#define IDC_INJECT 107
-#define IDC_REFRESH 108
-#define IDC_BROWSE 109
-#define IDC_LOG 110
+#define IDC_PROC_EDIT 101
+#define IDC_SELECT 102
+#define IDC_LIST 103
+#define IDC_ADD 104
+#define IDC_TOGGLE 105
+#define IDC_REMOVE 106
+#define IDC_CLEAR 107
+#define IDC_ABOUT 108
+#define IDC_SETTINGS 109
+#define IDC_INJECT 110
+#define IDC_PICK_LIST 201
+#define IDC_PICK_REFRESH 202
+#define IDC_PICK_OK 203
+#define IDC_PICK_CANCEL 204
+#define IDC_SET_METHOD 301
+#define IDC_SET_STOMP 302
+#define IDC_SET_ERASE 303
+#define IDC_SET_VERBOSE 304
+#define IDC_SET_OK 305
+#define IDC_SET_CANCEL 306
 #define WM_APP_DONE (WM_APP + 1)
 
 static const COLORREF COL_BG = RGB(11, 11, 15);
@@ -928,19 +939,28 @@ static const COLORREF COL_PURPLE = RGB(168, 85, 247);
 static const COLORREF COL_BORDER = RGB(55, 65, 81);
 
 static HWND g_hwnd = NULL;
-static HWND g_hProcCombo = NULL, g_hDllEdit = NULL, g_hMethodCombo = NULL, g_hStompEdit = NULL;
-static HWND g_hEraseChk = NULL, g_hVerboseChk = NULL, g_hInjectBtn = NULL, g_hLogEdit = NULL;
+static HWND g_hProcEdit = NULL;
+static HWND g_hSelectBtn = NULL;
+static HWND g_hList = NULL;
+static HWND g_hInjectBtn = NULL;
 static HFONT g_hFont = NULL, g_hMono = NULL;
 static HBRUSH g_hBgBrush = NULL, g_hPanelBrush = NULL;
-static bool g_erase = false, g_verboseChk = false, g_busy = false;
-static std::wstring g_lastStatus = L"ready";
-static DWORD g_jobResult = 1;
+static bool g_busy = false;
+static bool g_erase = false;
+static bool g_verboseChk = false;
+static std::wstring g_method = L"manual";
+static std::wstring g_stompModule = L"dbghelp.dll";
+static std::wstring g_status = L"ready";
+static std::vector<std::pair<std::wstring, bool>> g_dlls;  // path, enabled
+static std::wstring g_logCache;
 
-struct GuiJob {
-    DWORD pid = 0;
-    std::wstring dll, method, stomp;
-    bool erase = false, verbose = false;
-} g_job;
+static bool g_pickerOpen = false;
+static HWND g_picker = NULL;
+static HWND g_pickerList = NULL;
+static std::vector<std::pair<std::wstring, DWORD>> g_procs;
+
+static HWND g_settings = NULL;
+static bool g_setErase = false, g_setVerbose = false;
 
 static COLORREF lerp_color(COLORREF a, COLORREF b, double t) {
     int ar = GetRValue(a), ag = GetGValue(a), ab = GetBValue(a);
@@ -948,10 +968,295 @@ static COLORREF lerp_color(COLORREF a, COLORREF b, double t) {
     return RGB((int)(ar + (br - ar) * t), (int)(ag + (bg - ag) * t), (int)(ab + (bb - ab) * t));
 }
 
-static void refresh_processes() {
-    if (!g_hProcCombo) return;
-    SendMessageW(g_hProcCombo, CB_RESETCONTENT, 0, 0);
-    std::vector<std::pair<std::wstring, DWORD>> list;
+static void cfg_path(wchar_t* out, size_t cch) {
+    wchar_t appdata[MAX_PATH] = {0};
+    DWORD n = GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        std::wstring dir = std::wstring(appdata) + L"\\Acciving";
+        CreateDirectoryW(dir.c_str(), NULL);
+        _snwprintf_s(out, cch, _TRUNCATE, L"%s\\injector.ini", dir.c_str());
+    } else {
+        _snwprintf_s(out, cch, _TRUNCATE, L"injector.ini");
+    }
+}
+
+static void load_settings() {
+    wchar_t ini[MAX_PATH] = {0};
+    cfg_path(ini, MAX_PATH);
+    wchar_t buf[512] = {0};
+    GetPrivateProfileStringW(L"injector", L"method", L"manual", buf, 512, ini);
+    std::wstring m = lower(buf);
+    if (m == L"classic" || m == L"manual" || m == L"stomp") g_method = m;
+    GetPrivateProfileStringW(L"injector", L"stomp", L"dbghelp.dll", buf, 512, ini);
+    if (buf[0]) g_stompModule = buf;
+    g_erase = GetPrivateProfileIntW(L"injector", L"erase", 0, ini) != 0;
+    g_verboseChk = GetPrivateProfileIntW(L"injector", L"verbose", 0, ini) != 0;
+}
+
+static void save_settings() {
+    wchar_t ini[MAX_PATH] = {0};
+    cfg_path(ini, MAX_PATH);
+    WritePrivateProfileStringW(L"injector", L"method", g_method.c_str(), ini);
+    WritePrivateProfileStringW(L"injector", L"stomp", g_stompModule.c_str(), ini);
+    WritePrivateProfileStringW(L"injector", L"erase", g_erase ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"injector", L"verbose", g_verboseChk ? L"1" : L"0", ini);
+}
+
+static void log_to_file() {
+    wchar_t ini[MAX_PATH] = {0};
+    cfg_path(ini, MAX_PATH);
+    std::wstring path = ini;
+    size_t pos = path.find_last_of(L"\\/");
+    if (pos != std::wstring::npos) path = path.substr(0, pos + 1) + L"injector.log";
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, g_logText.c_str(), (int)g_logText.size(), NULL, 0, NULL, NULL);
+        if (n > 0) {
+            std::string u((size_t)n, 0);
+            WideCharToMultiByte(CP_UTF8, 0, g_logText.c_str(), (int)g_logText.size(), &u[0], n, NULL, NULL);
+            DWORD wr = 0;
+            WriteFile(h, u.data(), (DWORD)n, &wr, NULL);
+        }
+        CloseHandle(h);
+    }
+}
+
+static DWORD parse_process_text(const wchar_t* text) {
+    std::wstring s = text ? text : L"";
+    while (!s.empty() && (s.front() == L' ' || s.front() == L'\t')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t')) s.pop_back();
+    if (s.empty()) return 0;
+    // "name.exe (1234)"
+    size_t lp = s.rfind(L'(');
+    size_t rp = s.rfind(L')');
+    if (lp != std::wstring::npos && rp != std::wstring::npos && rp > lp + 1) {
+        std::wstring num = s.substr(lp + 1, rp - lp - 1);
+        if (num.find_first_not_of(L"0123456789") == std::wstring::npos)
+            return (DWORD)wcstoul(num.c_str(), NULL, 10);
+    }
+    size_t sp = s.find_first_of(L" \t");
+    std::wstring first = (sp == std::wstring::npos) ? s : s.substr(0, sp);
+    if (!first.empty() && first.find_first_not_of(L"0123456789") == std::wstring::npos)
+        return (DWORD)wcstoul(first.c_str(), NULL, 10);
+    if (sp != std::wstring::npos) {
+        // "1234 name.exe"
+        std::wstring rest = s.substr(sp + 1);
+        while (!rest.empty() && rest.front() == L' ') rest.erase(rest.begin());
+        if (!rest.empty()) return find_pid_by_name(rest);
+    }
+    return find_pid_by_name(s);
+}
+
+static void update_inject_button() {
+    if (!g_hInjectBtn) return;
+    bool has = false;
+    for (auto& d : g_dlls) if (d.second) { has = true; break; }
+    EnableWindow(g_hInjectBtn, (has && !g_busy) ? TRUE : FALSE);
+    InvalidateRect(g_hInjectBtn, NULL, TRUE);
+}
+
+static void refresh_listview() {
+    if (!g_hList) return;
+    ListView_DeleteAllItems(g_hList);
+    for (size_t i = 0; i < g_dlls.size(); i++) {
+        std::wstring path = g_dlls[i].first;
+        size_t p = path.find_last_of(L"\\/");
+        std::wstring name = (p == std::wstring::npos) ? path : path.substr(p + 1);
+        LVITEMW it{};
+        it.mask = LVIF_TEXT;
+        it.iItem = (int)i;
+        it.pszText = (LPWSTR)name.c_str();
+        ListView_InsertItem(g_hList, &it);
+        ListView_SetItemText(g_hList, (int)i, 1, (LPWSTR)(g_dlls[i].second ? L"enabled" : L"disabled"));
+    }
+    update_inject_button();
+}
+
+static void add_dlls_dialog() {
+    std::vector<wchar_t> buf(64 * 1024, 0);
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"DLL files (*.dll)\0*.dll\0All files (*.*)\0*.*\0";
+    ofn.lpstrFile = buf.data();
+    ofn.nMaxFile = (DWORD)buf.size();
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+    ofn.lpstrTitle = L"Add DLL(s) to inject list";
+    if (!GetOpenFileNameW(&ofn)) return;
+    std::vector<std::wstring> added;
+    wchar_t* p = buf.data();
+    std::wstring dir = p;
+    p += dir.size() + 1;
+    if (*p == 0) {
+        added.push_back(dir);
+    } else {
+        while (*p) {
+            std::wstring f = p;
+            added.push_back(dir + L"\\" + f);
+            p += f.size() + 1;
+        }
+    }
+    for (auto& a : added) {
+        bool dup = false;
+        for (auto& d : g_dlls) if (lower(d.first) == lower(a)) { d.second = true; dup = true; break; }
+        if (!dup) g_dlls.emplace_back(a, true);
+    }
+    refresh_listview();
+}
+
+static void toggle_selected() {
+    int sel = ListView_GetNextItem(g_hList, -1, LVNI_SELECTED);
+    if (sel < 0 || sel >= (int)g_dlls.size()) return;
+    g_dlls[sel].second = !g_dlls[sel].second;
+    refresh_listview();
+    ListView_SetItemState(g_hList, sel, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    update_inject_button();
+}
+
+static void remove_selected() {
+    int sel = ListView_GetNextItem(g_hList, -1, LVNI_SELECTED);
+    if (sel < 0 || sel >= (int)g_dlls.size()) return;
+    g_dlls.erase(g_dlls.begin() + sel);
+    refresh_listview();
+}
+
+struct InjectJob {
+    DWORD pid = 0;
+    std::wstring method, stomp;
+    bool erase = false, verbose = false;
+    std::vector<std::wstring> dlls;
+} g_job;
+
+static DWORD WINAPI inject_worker(LPVOID) {
+    g_verbose = g_job.verbose;
+    g_logText.clear();
+    int okCount = 0, failCount = 0;
+    for (auto& dll : g_job.dlls) {
+        g_logText += L"=== " + dll + L" ===\r\n";
+        int rc = do_inject(g_job.pid, dll, g_job.method, g_job.erase, g_job.stomp);
+        if (rc == 0) okCount++; else failCount++;
+        g_logText += L"\r\n";
+    }
+    g_logText += L"--- summary: OK " + std::to_wstring(okCount) + L", FAILED " + std::to_wstring(failCount) + L" ---\r\n";
+    log_to_file();
+    PostMessageW(g_hwnd, WM_APP_DONE, (WPARAM)(failCount == 0 && okCount > 0 ? 0 : 1), 0);
+    return 0;
+}
+
+static void start_inject() {
+    if (g_busy) return;
+    wchar_t procBuf[512] = {0};
+    GetWindowTextW(g_hProcEdit, procBuf, 512);
+    DWORD pid = parse_process_text(procBuf);
+    if (!pid) {
+        g_status = L"process not found — press Select or type name / PID";
+        InvalidateRect(g_hwnd, NULL, FALSE);
+        MessageBoxW(g_hwnd, L"Process not found. Press Select to pick a running process, or type its name / PID.", L"Acciving Injector", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    g_job.pid = pid;
+    g_job.method = g_method;
+    g_job.stomp = g_stompModule;
+    g_job.erase = g_erase;
+    g_job.verbose = g_verboseChk;
+    g_job.dlls.clear();
+    for (auto& d : g_dlls) if (d.second) g_job.dlls.push_back(d.first);
+    if (g_job.dlls.empty()) {
+        MessageBoxW(g_hwnd, L"Inject list has no enabled DLLs. Press Add DLL.", L"Acciving Injector", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    g_busy = true;
+    g_status = L"injecting " + std::to_wstring(g_job.dlls.size()) + L" DLL(s) into pid " + std::to_wstring(pid) + L"...";
+    EnableWindow(g_hInjectBtn, FALSE);
+    InvalidateRect(g_hwnd, NULL, FALSE);
+    UpdateWindow(g_hwnd);
+    HANDLE th = CreateThread(NULL, 0, inject_worker, NULL, 0, NULL);
+    if (th) CloseHandle(th);
+    else { g_busy = false; update_inject_button(); }
+}
+
+/* -------- shared ownerdraw buttons -------- */
+static void draw_btn_owner(LPDRAWITEMSTRUCT dis, bool checkbox, bool checked) {
+    HDC hdc = dis->hDC;
+    RECT r = dis->rcItem;
+    int id = (int)dis->CtlID;
+    bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+    wchar_t txt[256] = {0};
+    GetWindowTextW(dis->hwndItem, txt, 256);
+    if (checkbox) {
+        FillRect(hdc, &r, g_hBgBrush);
+        RECT box = { r.left, r.top + 4, r.left + 16, r.top + 20 };
+        HBRUSH br = CreateSolidBrush(checked ? COL_ACCENT : COL_PANEL);
+        FillRect(hdc, &box, br);
+        DeleteObject(br);
+        HPEN pen = CreatePen(PS_SOLID, 1, COL_ACCENT);
+        HGDIOBJ op = SelectObject(hdc, pen);
+        HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        Rectangle(hdc, box.left, box.top, box.right, box.bottom);
+        SelectObject(hdc, ob);
+        if (checked) {
+            HPEN cp = CreatePen(PS_SOLID, 2, COL_BG);
+            HGDIOBJ oc = SelectObject(hdc, cp);
+            MoveToEx(hdc, box.left + 4, box.top + 8, NULL);
+            LineTo(hdc, box.left + 7, box.top + 11);
+            LineTo(hdc, box.left + 12, box.top + 5);
+            SelectObject(hdc, oc);
+            DeleteObject(cp);
+        }
+        SelectObject(hdc, op);
+        DeleteObject(pen);
+        RECT tr = r;
+        tr.left += 24;
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, COL_TEXT);
+        HGDIOBJ of = SelectObject(hdc, g_hFont);
+        DrawTextW(hdc, txt, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, of);
+        return;
+    }
+    if (id == IDC_INJECT && !IsWindowEnabled(dis->hwndItem)) {
+        HBRUSH br = CreateSolidBrush(COL_PANEL);
+        FillRect(hdc, &r, br);
+        DeleteObject(br);
+        HPEN pen = CreatePen(PS_SOLID, 1, COL_BORDER);
+        HGDIOBJ op = SelectObject(hdc, pen);
+        HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        Rectangle(hdc, r.left, r.top, r.right, r.bottom);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(pen);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, COL_DIM);
+        HGDIOBJ of = SelectObject(hdc, g_hFont);
+        DrawTextW(hdc, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, of);
+        return;
+    }
+    COLORREF bg = (id == IDC_INJECT) ? (g_busy ? RGB(30, 80, 76) : COL_ACCENT) : (pressed ? RGB(38, 38, 52) : COL_PANEL);
+    COLORREF fg = (id == IDC_INJECT) ? COL_BG : COL_TEXT;
+    HBRUSH br = CreateSolidBrush(bg);
+    FillRect(hdc, &r, br);
+    DeleteObject(br);
+    HPEN pen = CreatePen(PS_SOLID, 1, (id == IDC_INJECT) ? COL_ACCENT : COL_BORDER);
+    HGDIOBJ op = SelectObject(hdc, pen);
+    HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, r.left, r.top, r.right, r.bottom);
+    SelectObject(hdc, ob);
+    SelectObject(hdc, op);
+    DeleteObject(pen);
+    if (id == IDC_INJECT && g_busy) lstrcpynW(txt, L"INJECTING...", 256);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, fg);
+    HGDIOBJ of = SelectObject(hdc, g_hFont);
+    DrawTextW(hdc, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, of);
+}
+
+/* -------- process picker window -------- */
+static void fill_picker_list() {
+    if (!g_pickerList) return;
+    SendMessageW(g_pickerList, LB_RESETCONTENT, 0, 0);
+    g_procs.clear();
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
         PROCESSENTRY32W pe{};
@@ -959,143 +1264,46 @@ static void refresh_processes() {
         if (Process32FirstW(snap, &pe)) {
             do {
                 if (pe.th32ProcessID == 0) continue;
-                list.emplace_back(pe.szExeFile, pe.th32ProcessID);
+                g_procs.emplace_back(pe.szExeFile, pe.th32ProcessID);
             } while (Process32NextW(snap, &pe));
         }
         CloseHandle(snap);
     }
-    std::sort(list.begin(), list.end(), [](const std::pair<std::wstring, DWORD>& a, const std::pair<std::wstring, DWORD>& b) {
+    std::sort(g_procs.begin(), g_procs.end(), [](const std::pair<std::wstring, DWORD>& a, const std::pair<std::wstring, DWORD>& b) {
         return lower(a.first) < lower(b.first);
     });
-    for (auto& it : list) {
-        std::wstring item = std::to_wstring(it.second) + L"  " + it.first;
-        SendMessageW(g_hProcCombo, CB_ADDSTRING, 0, (LPARAM)item.c_str());
+    for (auto& p : g_procs) {
+        std::wstring item = p.first + L" (" + std::to_wstring(p.second) + L")";
+        SendMessageW(g_pickerList, LB_ADDSTRING, 0, (LPARAM)item.c_str());
     }
-    if (!list.empty()) SendMessageW(g_hProcCombo, CB_SETCURSEL, 0, 0);
+    if (!g_procs.empty()) SendMessageW(g_pickerList, LB_SETCURSEL, 0, 0);
 }
 
-static DWORD parse_process_input(HWND combo) {
+static void picker_accept() {
+    int sel = (int)SendMessageW(g_pickerList, LB_GETCURSEL, 0, 0);
+    if (sel < 0 || sel >= (int)g_procs.size()) return;
     wchar_t buf[512] = {0};
-    GetWindowTextW(combo, buf, 512);
-    std::wstring s = buf;
-    while (!s.empty() && (s.front() == L' ' || s.front() == L'\t')) s.erase(s.begin());
-    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t')) s.pop_back();
-    if (s.empty()) return 0;
-    size_t sp = s.find_first_of(L" \t");
-    std::wstring first = (sp == std::wstring::npos) ? s : s.substr(0, sp);
-    if (!first.empty() && first.find_first_not_of(L"0123456789") == std::wstring::npos) {
-        return (DWORD)wcstoul(first.c_str(), NULL, 10);
-    }
-    return find_pid_by_name(s);
+    SendMessageW(g_pickerList, LB_GETTEXT, (WPARAM)sel, (LPARAM)buf);
+    SetWindowTextW(g_hProcEdit, buf);
+    DestroyWindow(g_picker);
 }
 
-static DWORD WINAPI inject_worker(LPVOID) {
-    g_verbose = g_job.verbose;
-    g_logText.clear();
-    int rc = do_inject(g_job.pid, g_job.dll, g_job.method, g_job.erase, g_job.stomp);
-    g_jobResult = (DWORD)rc;
-    PostMessageW(g_hwnd, WM_APP_DONE, (WPARAM)rc, 0);
-    return 0;
-}
-
-static void start_inject() {
-    if (g_busy) return;
-    DWORD pid = parse_process_input(g_hProcCombo);
-    wchar_t dllBuf[1024] = {0};
-    GetWindowTextW(g_hDllEdit, dllBuf, 1024);
-    wchar_t stompBuf[256] = {0};
-    GetWindowTextW(g_hStompEdit, stompBuf, 256);
-    if (!pid) {
-        SetWindowTextW(g_hLogEdit, L"[!] process not found — refresh the list, pick a process or type its PID");
-        g_lastStatus = L"process not found";
-        InvalidateRect(g_hwnd, NULL, FALSE);
-        return;
-    }
-    if (!dllBuf[0]) {
-        SetWindowTextW(g_hLogEdit, L"[!] DLL path is empty — press Browse...");
-        g_lastStatus = L"DLL path is empty";
-        InvalidateRect(g_hwnd, NULL, FALSE);
-        return;
-    }
-    int mi = (int)SendMessageW(g_hMethodCombo, CB_GETCURSEL, 0, 0);
-    std::wstring method = (mi == 0) ? L"classic" : (mi == 2 ? L"stomp" : L"manual");
-    g_job.pid = pid;
-    g_job.dll = dllBuf;
-    g_job.method = method;
-    g_job.erase = g_erase;
-    g_job.verbose = g_verboseChk;
-    g_job.stomp = stompBuf[0] ? stompBuf : L"version.dll";
-    g_logText.clear();
-    SetWindowTextW(g_hLogEdit, L"");
-    g_busy = true;
-    EnableWindow(g_hInjectBtn, FALSE);
-    g_lastStatus = L"injecting...";
-    InvalidateRect(g_hwnd, NULL, FALSE);
-    UpdateWindow(g_hwnd);
-    HANDLE th = CreateThread(NULL, 0, inject_worker, NULL, 0, NULL);
-    if (th) CloseHandle(th);
-    else {
-        g_busy = false;
-        EnableWindow(g_hInjectBtn, TRUE);
-    }
-}
-
-static void browse_dll() {
-    wchar_t file[MAX_PATH] = {0};
-    OPENFILENAMEW ofn{};
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = g_hwnd;
-    ofn.lpstrFilter = L"DLL files (*.dll)\0*.dll\0All files (*.*)\0*.*\0";
-    ofn.lpstrFile = file;
-    ofn.nMaxFile = MAX_PATH;
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    ofn.lpstrTitle = L"Select payload DLL";
-    if (GetOpenFileNameW(&ofn)) SetWindowTextW(g_hDllEdit, file);
-}
-
-static void draw_gradient_text(HDC hdc, int x, int y, const wchar_t* text, int len, COLORREF c1, COLORREF c2) {
-    HGDIOBJ oldf = SelectObject(hdc, g_hFont);
-    for (int i = 0; i < len; i++) {
-        wchar_t ch[2] = { text[i], 0 };
-        SIZE sz{};
-        GetTextExtentPoint32W(hdc, ch, 1, &sz);
-        SetTextColor(hdc, lerp_color(c1, c2, len > 1 ? (double)i / (len - 1) : 0.0));
-        TextOutW(hdc, x, y, ch, 1);
-        x += sz.cx;
-    }
-    SelectObject(hdc, oldf);
-}
-
-static LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+static LRESULT CALLBACK PickerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
-        g_hwnd = hwnd;
-        g_hBgBrush = CreateSolidBrush(COL_BG);
-        g_hPanelBrush = CreateSolidBrush(COL_PANEL);
-        g_hFont = CreateFontW(-16, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-        g_hMono = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+        g_picker = hwnd;
         HINSTANCE hi = (HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE);
-        auto mk = [&](const wchar_t* cls, const wchar_t* txt, DWORD style, DWORD ex, int x, int y, int w, int h, int id, HFONT font) -> HWND {
-            HWND c = CreateWindowExW(ex, cls, txt, WS_CHILD | WS_VISIBLE | style, x, y, w, h, hwnd, (HMENU)(INT_PTR)id, hi, NULL);
-            if (c && font) SendMessageW(c, WM_SETFONT, (WPARAM)font, TRUE);
-            return c;
+        g_pickerList = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | WS_TABSTOP,
+                                       16, 44, 388, 316, hwnd, (HMENU)IDC_PICK_LIST, hi, NULL);
+        SendMessageW(g_pickerList, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+        auto btn = [&](const wchar_t* t, int x, int y, int w, int h, int id) {
+            HWND b = CreateWindowExW(0, L"BUTTON", t, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP, x, y, w, h, hwnd, (HMENU)(INT_PTR)id, hi, NULL);
+            SendMessageW(b, WM_SETFONT, (WPARAM)g_hFont, TRUE);
         };
-        g_hProcCombo = mk(L"COMBOBOX", L"", CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP, 0, 24, 104, 600, 260, IDC_PROC, g_hFont);
-        mk(L"BUTTON", L"Refresh", BS_OWNERDRAW | WS_TABSTOP, 0, 636, 102, 126, 30, IDC_REFRESH, g_hFont);
-        g_hDllEdit = mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 0, 24, 166, 600, 28, IDC_DLL, g_hFont);
-        mk(L"BUTTON", L"Browse...", BS_OWNERDRAW | WS_TABSTOP, 0, 636, 164, 126, 30, IDC_BROWSE, g_hFont);
-        g_hMethodCombo = mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, 24, 228, 220, 200, IDC_METHOD, g_hFont);
-        SendMessageW(g_hMethodCombo, CB_ADDSTRING, 0, (LPARAM)L"Classic (LoadLibraryW)");
-        SendMessageW(g_hMethodCombo, CB_ADDSTRING, 0, (LPARAM)L"Manual map (stealth)");
-        SendMessageW(g_hMethodCombo, CB_ADDSTRING, 0, (LPARAM)L"Module stomp + hijack");
-        SendMessageW(g_hMethodCombo, CB_SETCURSEL, 1, 0);
-        g_hStompEdit = mk(L"EDIT", L"dbghelp.dll", ES_AUTOHSCROLL | WS_TABSTOP, 0, 264, 228, 200, 28, IDC_STOMP, g_hFont);
-        g_hEraseChk = mk(L"BUTTON", L"Erase PE headers", BS_OWNERDRAW | WS_TABSTOP, 0, 24, 274, 190, 24, IDC_ERASE, g_hFont);
-        g_hVerboseChk = mk(L"BUTTON", L"Verbose log", BS_OWNERDRAW | WS_TABSTOP, 0, 234, 274, 150, 24, IDC_VERBOSE, g_hFont);
-        g_hInjectBtn = mk(L"BUTTON", L"INJECT", BS_OWNERDRAW | WS_TABSTOP, 0, 24, 310, 738, 44, IDC_INJECT, g_hFont);
-        g_hLogEdit = mk(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, WS_EX_CLIENTEDGE, 24, 368, 738, 156, IDC_LOG, g_hMono);
-        SetWindowTextW(g_hLogEdit, L"pick a process, payload DLL and method, then press INJECT");
-        refresh_processes();
+        btn(L"Refresh", 16, 368, 110, 30, IDC_PICK_REFRESH);
+        btn(L"Select", 270, 368, 64, 30, IDC_PICK_OK);
+        btn(L"Cancel", 340, 368, 64, 30, IDC_PICK_CANCEL);
+        fill_picker_list();
         return 0;
     }
     case WM_PAINT: {
@@ -1105,41 +1313,126 @@ static LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         GetClientRect(hwnd, &rc);
         FillRect(hdc, &rc, g_hBgBrush);
         SetBkMode(hdc, TRANSPARENT);
-        // header title with gradient cyan -> purple
-        HGDIOBJ oldf = SelectObject(hdc, g_hFont);
-        const wchar_t* title = L"ACCIVING INJECTOR";
-        draw_gradient_text(hdc, 24, 18, title, (int)wcslen(title), COL_ACCENT, COL_PURPLE);
-        RECT sub = { 24, 46, rc.right - 24, 68 };
         SetTextColor(hdc, COL_DIM);
-        HGDIOBJ oldf2 = SelectObject(hdc, g_hFont);
-        DrawTextW(hdc, L"x64 injector · classic / manual map / module stomp · white-friendly", -1, &sub, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        SelectObject(hdc, oldf2);
-        // gradient separator line
-        for (int x = 24; x < rc.right - 24; x++) {
-            double t = (double)(x - 24) / (double)(rc.right - 48);
-            HPEN pen = CreatePen(PS_SOLID, 1, lerp_color(COL_ACCENT, COL_PURPLE, t));
-            HGDIOBJ op = SelectObject(hdc, pen);
-            MoveToEx(hdc, x, 76, NULL);
-            LineTo(hdc, x, 76);
-            SelectObject(hdc, op);
-            DeleteObject(pen);
-        }
-        // labels
-        SetTextColor(hdc, COL_DIM);
-        HGDIOBJ lf = SelectObject(hdc, g_hFont);
-        struct { const wchar_t* t; int x, y; } labels[] = {
-            { L"PROCESS", 24, 86 }, { L"PAYLOAD DLL", 24, 146 },
-            { L"METHOD", 24, 206 }, { L"STOMP MODULE (must be >= payload image)", 264, 206 },
+        HGDIOBJ of = SelectObject(hdc, g_hFont);
+        RECT r = { 16, 14, rc.right - 16, 36 };
+        DrawTextW(hdc, L"Select a running process", -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, of);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLORSTATIC: {
+        HDC hdc = (HDC)wp;
+        SetTextColor(hdc, COL_TEXT);
+        SetBkColor(hdc, COL_PANEL);
+        return (LRESULT)g_hPanelBrush;
+    }
+    case WM_DRAWITEM:
+        draw_btn_owner((LPDRAWITEMSTRUCT)lp, false, false);
+        return TRUE;
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id == IDC_PICK_REFRESH) fill_picker_list();
+        else if (id == IDC_PICK_OK || (id == IDC_PICK_LIST && HIWORD(wp) == LBN_DBLCLK)) picker_accept();
+        else if (id == IDC_PICK_CANCEL) DestroyWindow(hwnd);
+        return 0;
+    }
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        g_pickerOpen = false;
+        g_picker = NULL;
+        g_pickerList = NULL;
+        EnableWindow(g_hwnd, TRUE);
+        SetForegroundWindow(g_hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void open_picker() {
+    if (g_pickerOpen) return;
+    static bool reg = false;
+    HINSTANCE hi = (HINSTANCE)GetWindowLongPtrW(g_hwnd, GWLP_HINSTANCE);
+    if (!reg) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = PickerProc;
+        wc.hInstance = hi;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.lpszClassName = L"AccivingPickerWnd";
+        RegisterClassW(&wc);
+        reg = true;
+    }
+    RECT pr;
+    GetWindowRect(g_hwnd, &pr);
+    int w = 436, h = 412;
+    int x = pr.left + ((pr.right - pr.left) - w) / 2;
+    int y = pr.top + ((pr.bottom - pr.top) - h) / 2;
+    RECT rc = { 0, 0, w, h };
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    AdjustWindowRect(&rc, style, FALSE);
+    HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME, L"AccivingPickerWnd", L"Select Process", style,
+                             x, y, rc.right - rc.left, rc.bottom - rc.top, g_hwnd, NULL, hi, NULL);
+    if (!h) return;
+    g_pickerOpen = true;
+    EnableWindow(g_hwnd, FALSE);
+    ShowWindow(h, SW_SHOW);
+    UpdateWindow(h);
+    SetForegroundWindow(h);
+}
+
+/* -------- settings window -------- */
+static const wchar_t* METHOD_LABELS[3] = { L"Classic (LoadLibraryW)", L"Manual map (stealth)", L"Module stomp + hijack" };
+
+static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_CREATE: {
+        g_settings = hwnd;
+        HINSTANCE hi = (HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE);
+        HWND combo = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+                                     24, 58, 300, 150, hwnd, (HMENU)IDC_SET_METHOD, hi, NULL);
+        SendMessageW(combo, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+        for (int i = 0; i < 3; i++) SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)METHOD_LABELS[i]);
+        int sel = (g_method == L"classic") ? 0 : (g_method == L"stomp" ? 2 : 1);
+        SendMessageW(combo, CB_SETCURSEL, sel, 0);
+        HWND stomp = CreateWindowExW(0, L"EDIT", g_stompModule.c_str(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP,
+                                     24, 132, 300, 28, hwnd, (HMENU)IDC_SET_STOMP, hi, NULL);
+        SendMessageW(stomp, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+        g_setErase = g_erase;
+        g_setVerbose = g_verboseChk;
+        auto chk = [&](const wchar_t* t, int x, int y, int w, int id) {
+            HWND b = CreateWindowExW(0, L"BUTTON", t, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP, x, y, w, 24, hwnd, (HMENU)(INT_PTR)id, hi, NULL);
+            SendMessageW(b, WM_SETFONT, (WPARAM)g_hFont, TRUE);
         };
-        for (auto& lb : labels) {
-            RECT r = { lb.x, lb.y, rc.right, lb.y + 20 };
-            DrawTextW(hdc, lb.t, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        }
-        // status footer
-        RECT st = { 24, rc.bottom - 32, rc.right - 24, rc.bottom - 10 };
-        SetTextColor(hdc, g_busy ? COL_ACCENT : (g_jobResult == 0 ? RGB(74, 222, 128) : COL_DIM));
-        DrawTextW(hdc, g_lastStatus.c_str(), -1, &st, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        SelectObject(hdc, lf);
+        chk(L"Erase PE headers", 24, 178, 190, IDC_SET_ERASE);
+        chk(L"Verbose log", 230, 178, 150, IDC_SET_VERBOSE);
+        auto btn = [&](const wchar_t* t, int x, int y, int w, int h, int id) {
+            HWND b = CreateWindowExW(0, L"BUTTON", t, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP, x, y, w, h, hwnd, (HMENU)(INT_PTR)id, hi, NULL);
+            SendMessageW(b, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+        };
+        btn(L"Save", 240, 228, 84, 30, IDC_SET_OK);
+        btn(L"Cancel", 336, 228, 84, 30, IDC_SET_CANCEL);
+        return 0;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        FillRect(hdc, &rc, g_hBgBrush);
+        SetBkMode(hdc, TRANSPARENT);
+        HGDIOBJ of = SelectObject(hdc, g_hFont);
+        SetTextColor(hdc, COL_ACCENT);
+        RECT t = { 24, 16, rc.right - 24, 40 };
+        DrawTextW(hdc, L"INJECTION SETTINGS", -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SetTextColor(hdc, COL_DIM);
+        RECT l1 = { 24, 38, rc.right - 24, 56 };
+        DrawTextW(hdc, L"METHOD", -1, &l1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT l2 = { 24, 112, rc.right - 24, 130 };
+        DrawTextW(hdc, L"STOMP MODULE (must be >= payload image)", -1, &l2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, of);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -1153,82 +1446,195 @@ static LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_DRAWITEM: {
         LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lp;
-        if (dis->CtlType != ODT_BUTTON) break;
-        HDC hdc = dis->hDC;
-        RECT r = dis->rcItem;
         int id = (int)dis->CtlID;
-        bool pressed = (dis->itemState & ODS_SELECTED) != 0;
-        wchar_t txt[128] = {0};
-        GetWindowTextW(dis->hwndItem, txt, 128);
-        if (id == IDC_ERASE || id == IDC_VERBOSE) {
-            bool on = (id == IDC_ERASE) ? g_erase : g_verboseChk;
-            FillRect(hdc, &r, g_hBgBrush);
-            RECT box = { r.left, r.top + 4, r.left + 16, r.top + 20 };
-            HBRUSH br = CreateSolidBrush(on ? COL_ACCENT : COL_PANEL);
-            FillRect(hdc, &box, br);
-            DeleteObject(br);
-            HPEN pen = CreatePen(PS_SOLID, 1, COL_ACCENT);
-            HGDIOBJ op = SelectObject(hdc, pen);
-            HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-            Rectangle(hdc, box.left, box.top, box.right, box.bottom);
-            SelectObject(hdc, ob);
-            if (on) {
-                HPEN cp = CreatePen(PS_SOLID, 2, COL_BG);
-                HGDIOBJ oc = SelectObject(hdc, cp);
-                MoveToEx(hdc, box.left + 4, box.top + 8, NULL);
-                LineTo(hdc, box.left + 7, box.top + 11);
-                LineTo(hdc, box.left + 12, box.top + 5);
-                SelectObject(hdc, oc);
-                DeleteObject(cp);
-            }
-            SelectObject(hdc, op);
-            DeleteObject(pen);
-            RECT tr = r;
-            tr.left += 24;
-            SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, COL_TEXT);
-            HGDIOBJ of = SelectObject(hdc, g_hFont);
-            DrawTextW(hdc, txt, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            SelectObject(hdc, of);
-            return TRUE;
-        }
-        COLORREF bg = (id == IDC_INJECT) ? (g_busy ? RGB(30, 80, 76) : COL_ACCENT) : (pressed ? RGB(38, 38, 52) : COL_PANEL);
-        COLORREF fg = (id == IDC_INJECT) ? COL_BG : COL_TEXT;
-        HBRUSH br = CreateSolidBrush(bg);
-        FillRect(hdc, &r, br);
-        DeleteObject(br);
-        HPEN pen = CreatePen(PS_SOLID, 1, (id == IDC_INJECT) ? COL_ACCENT : COL_BORDER);
-        HGDIOBJ op = SelectObject(hdc, pen);
-        HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-        Rectangle(hdc, r.left, r.top, r.right, r.bottom);
-        SelectObject(hdc, ob);
-        SelectObject(hdc, op);
-        DeleteObject(pen);
-        if (id == IDC_INJECT && g_busy) lstrcpynW(txt, L"INJECTING...", 128);
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, fg);
-        HGDIOBJ of = SelectObject(hdc, id == IDC_INJECT ? g_hFont : g_hFont);
-        DrawTextW(hdc, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        SelectObject(hdc, of);
+        if (id == IDC_SET_ERASE) draw_btn_owner(dis, true, g_setErase);
+        else if (id == IDC_SET_VERBOSE) draw_btn_owner(dis, true, g_setVerbose);
+        else draw_btn_owner(dis, false, false);
         return TRUE;
     }
     case WM_COMMAND: {
         int id = LOWORD(wp);
-        if (id == IDC_REFRESH) refresh_processes();
-        else if (id == IDC_BROWSE) browse_dll();
-        else if (id == IDC_ERASE) { g_erase = !g_erase; InvalidateRect(hwnd, NULL, FALSE); }
-        else if (id == IDC_VERBOSE) { g_verboseChk = !g_verboseChk; InvalidateRect(hwnd, NULL, FALSE); }
+        if (id == IDC_SET_ERASE) { g_setErase = !g_setErase; InvalidateRect(hwnd, NULL, FALSE); }
+        else if (id == IDC_SET_VERBOSE) { g_setVerbose = !g_setVerbose; InvalidateRect(hwnd, NULL, FALSE); }
+        else if (id == IDC_SET_OK) {
+            HWND combo = GetDlgItem(hwnd, IDC_SET_METHOD);
+            int sel = (int)SendMessageW(combo, CB_GETCURSEL, 0, 0);
+            g_method = (sel == 0) ? L"classic" : (sel == 2 ? L"stomp" : L"manual");
+            wchar_t buf[256] = {0};
+            GetDlgItemTextW(hwnd, IDC_SET_STOMP, buf, 256);
+            g_stompModule = buf[0] ? buf : L"version.dll";
+            g_erase = g_setErase;
+            g_verboseChk = g_setVerbose;
+            save_settings();
+            DestroyWindow(hwnd);
+        } else if (id == IDC_SET_CANCEL) {
+            DestroyWindow(hwnd);
+        }
+        return 0;
+    }
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        g_settings = NULL;
+        EnableWindow(g_hwnd, TRUE);
+        SetForegroundWindow(g_hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void open_settings() {
+    if (g_settings) return;
+    static bool reg = false;
+    HINSTANCE hi = (HINSTANCE)GetWindowLongPtrW(g_hwnd, GWLP_HINSTANCE);
+    if (!reg) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = SettingsProc;
+        wc.hInstance = hi;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.lpszClassName = L"AccivingSettingsWnd";
+        RegisterClassW(&wc);
+        reg = true;
+    }
+    RECT pr;
+    GetWindowRect(g_hwnd, &pr);
+    int w = 444, h = 276;
+    int x = pr.left + ((pr.right - pr.left) - w) / 2;
+    int y = pr.top + ((pr.bottom - pr.top) - h) / 2;
+    RECT rc = { 0, 0, w, h };
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    AdjustWindowRect(&rc, style, FALSE);
+    HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME, L"AccivingSettingsWnd", L"Settings", style,
+                             x, y, rc.right - rc.left, rc.bottom - rc.top, g_hwnd, NULL, hi, NULL);
+    if (!h) return;
+    EnableWindow(g_hwnd, FALSE);
+    ShowWindow(h, SW_SHOW);
+    UpdateWindow(h);
+    SetForegroundWindow(h);
+}
+
+static void show_about() {
+    MessageBoxW(g_hwnd,
+        L"Acciving Injector v1.0 (x64)\n\n"
+        L"Injection methods:\n"
+        L"  - Classic: LoadLibraryW via remote thread\n"
+        L"  - Manual map: manual PE mapping, relocations, imports (incl. forwarders),\n"
+        L"    TLS callbacks, RtlCreateUserThread, optional PE header erase\n"
+        L"  - Module stomp: payload inside a loaded legit module + existing-thread hijack\n\n"
+        L"Settings: choose method, stomp module, erase headers, verbose log.\n"
+        L"Log is written to %APPDATA%\\Acciving\\injector.log",
+        L"About Acciving Injector", MB_OK | MB_ICONINFORMATION);
+}
+
+static LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_CREATE: {
+        g_hwnd = hwnd;
+        g_hBgBrush = CreateSolidBrush(COL_BG);
+        g_hPanelBrush = CreateSolidBrush(COL_PANEL);
+        g_hFont = CreateFontW(-16, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        g_hMono = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+        load_settings();
+        HINSTANCE hi = (HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE);
+        auto mk = [&](const wchar_t* cls, const wchar_t* txt, DWORD style, DWORD ex, int x, int y, int w, int h, int id) -> HWND {
+            HWND c = CreateWindowExW(ex, cls, txt, WS_CHILD | WS_VISIBLE | style, x, y, w, h, hwnd, (HMENU)(INT_PTR)id, hi, NULL);
+            if (c) SendMessageW(c, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+            return c;
+        };
+        g_hProcEdit = mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 20, 34, 430, 28, IDC_PROC_EDIT);
+        g_hSelectBtn = mk(L"BUTTON", L"Select", BS_OWNERDRAW | WS_TABSTOP, 0, 462, 33, 118, 30, IDC_SELECT);
+        g_hList = mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 0, 168, 96, 404, 292, IDC_LIST);
+        ListView_SetExtendedListViewStyle(g_hList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        ListView_SetBkColor(g_hList, COL_PANEL);
+        ListView_SetTextBkColor(g_hList, COL_PANEL);
+        ListView_SetTextColor(g_hList, COL_TEXT);
+        RECT hdr;
+        GetClientRect(g_hList, &hdr);
+        LVCOLUMNW col{};
+        col.mask = LVCF_TEXT | LVCF_WIDTH;
+        col.pszText = (LPWSTR)L"DLL Name";
+        col.cx = 300;
+        ListView_InsertColumn(g_hList, 0, &col);
+        col.pszText = (LPWSTR)L"State";
+        col.cx = 86;
+        ListView_InsertColumn(g_hList, 1, &col);
+        mk(L"BUTTON", L"Add DLL", BS_OWNERDRAW | WS_TABSTOP, 0, 28, 96, 126, 30, IDC_ADD);
+        mk(L"BUTTON", L"Enable/Disable", BS_OWNERDRAW | WS_TABSTOP, 0, 28, 134, 126, 30, IDC_TOGGLE);
+        mk(L"BUTTON", L"Remove", BS_OWNERDRAW | WS_TABSTOP, 0, 28, 172, 126, 30, IDC_REMOVE);
+        mk(L"BUTTON", L"Clear", BS_OWNERDRAW | WS_TABSTOP, 0, 28, 210, 126, 30, IDC_CLEAR);
+        mk(L"BUTTON", L"About", BS_OWNERDRAW | WS_TABSTOP, 0, 20, 446, 126, 32, IDC_ABOUT);
+        mk(L"BUTTON", L"Settings", BS_OWNERDRAW | WS_TABSTOP, 0, 162, 446, 126, 32, IDC_SETTINGS);
+        g_hInjectBtn = mk(L"BUTTON", L"Inject", BS_OWNERDRAW | WS_TABSTOP, 0, 446, 446, 146, 32, IDC_INJECT);
+        update_inject_button();
+        return 0;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        FillRect(hdc, &rc, g_hBgBrush);
+        SetBkMode(hdc, TRANSPARENT);
+        // top gradient line
+        for (int x = 0; x < rc.right; x++) {
+            HPEN pen = CreatePen(PS_SOLID, 1, lerp_color(COL_ACCENT, COL_PURPLE, (double)x / max(1, rc.right - 1)));
+            HGDIOBJ op = SelectObject(hdc, pen);
+            MoveToEx(hdc, x, 0, NULL);
+            LineTo(hdc, x, 0);
+            SelectObject(hdc, op);
+            DeleteObject(pen);
+        }
+        HGDIOBJ of = SelectObject(hdc, g_hFont);
+        SetTextColor(hdc, COL_DIM);
+        RECT lp1 = { 20, 12, 300, 32 };
+        DrawTextW(hdc, L"Process Name:", -1, &lp1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        // inject list group border
+        HPEN bpen = CreatePen(PS_SOLID, 1, COL_BORDER);
+        HGDIOBJ op = SelectObject(hdc, bpen);
+        HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        Rectangle(hdc, 16, 78, rc.right - 16, 404);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(bpen);
+        SetTextColor(hdc, COL_ACCENT);
+        RECT gl = { 28, 68, 140, 88 };
+        DrawTextW(hdc, L"Inject List", -1, &gl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        // status line
+        SetTextColor(hdc, g_busy ? COL_ACCENT : COL_DIM);
+        RECT st = { 20, 412, rc.right - 20, 436 };
+        DrawTextW(hdc, g_status.c_str(), -1, &st, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        SelectObject(hdc, of);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORLISTBOX: {
+        HDC hdc = (HDC)wp;
+        SetTextColor(hdc, COL_TEXT);
+        SetBkColor(hdc, COL_PANEL);
+        return (LRESULT)g_hPanelBrush;
+    }
+    case WM_DRAWITEM:
+        draw_btn_owner((LPDRAWITEMSTRUCT)lp, false, false);
+        return TRUE;
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id == IDC_SELECT) open_picker();
+        else if (id == IDC_ADD) add_dlls_dialog();
+        else if (id == IDC_TOGGLE) toggle_selected();
+        else if (id == IDC_REMOVE) remove_selected();
+        else if (id == IDC_CLEAR) { g_dlls.clear(); refresh_listview(); }
+        else if (id == IDC_ABOUT) show_about();
+        else if (id == IDC_SETTINGS) open_settings();
         else if (id == IDC_INJECT) start_inject();
         return 0;
     }
     case WM_APP_DONE: {
         g_busy = false;
-        EnableWindow(g_hInjectBtn, TRUE);
-        g_jobResult = (DWORD)wp;
-        SetWindowTextW(g_hLogEdit, g_logText.c_str());
-        SendMessageW(g_hLogEdit, EM_SETSEL, 0, -1);
-        SendMessageW(g_hLogEdit, EM_SETSEL, -1, -1);
-        g_lastStatus = (wp == 0) ? L"injection finished: OK" : L"injection finished: FAILED";
+        g_status = (wp == 0) ? L"injection finished: OK — log: %APPDATA%\\Acciving\\injector.log" : L"injection finished: FAILED — log: %APPDATA%\\Acciving\\injector.log";
+        update_inject_button();
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     }
@@ -1243,6 +1649,8 @@ static LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 static int run_gui(HINSTANCE hInst, int nShow) {
+    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_LISTVIEW_CLASSES };
+    InitCommonControlsEx(&icc);
     WNDCLASSW wc{};
     wc.lpfnWndProc = GuiWndProc;
     wc.hInstance = hInst;
@@ -1251,7 +1659,7 @@ static int run_gui(HINSTANCE hInst, int nShow) {
     wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     RegisterClassW(&wc);
     DWORD style = WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX & ~WS_THICKFRAME;
-    RECT rc = { 0, 0, 786, 566 };
+    RECT rc = { 0, 0, 600, 496 };
     AdjustWindowRect(&rc, style, FALSE);
     HWND hwnd = CreateWindowExW(0, L"AccivingInjectorWnd", L"Acciving Injector v1.0", style,
                                 CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
@@ -1260,7 +1668,7 @@ static int run_gui(HINSTANCE hInst, int nShow) {
     ShowWindow(hwnd, nShow);
     UpdateWindow(hwnd);
     wchar_t smoke[8] = {0};
-    if (GetEnvironmentVariableW(L"ACCIVING_INJECTOR_GUI_SMOKE", smoke, 8) > 0) SetTimer(hwnd, 1, 500, NULL);
+    if (GetEnvironmentVariableW(L"ACCIVING_INJECTOR_GUI_SMOKE", smoke, 8) > 0) SetTimer(hwnd, 1, 600, NULL);
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         TranslateMessage(&msg);
