@@ -66,14 +66,20 @@ jobs:
             Start-Sleep -Milliseconds 400
             $method = if ($t.name -like "manual*") { "manual" } elseif ($t.name -like "stomp*") { "stomp" } else { $t.name }
             $a = @("--pid", $p.Id, "--dll", $t.dll, "--method", $method) + $t.extra
-            & $inj @a
-            $rc = $LASTEXITCODE
+            $proc = Start-Process -FilePath (Resolve-Path $inj).Path -ArgumentList $a -Wait -PassThru -WindowStyle Hidden
+            $rc = $proc.ExitCode
             Start-Sleep -Milliseconds 400
             $ok = (Test-Path $marker) -or (-not $t.marker)
             Write-Host "injector test=$($t.name) rc=$rc marker=$(Test-Path $marker)"
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             if ($rc -ne 0 -or -not $ok) { throw "injector smoke failed for $($t.name)" }
           }
+          $env:ACCIVING_INJECTOR_GUI_SMOKE = "1"
+          $g = Start-Process -FilePath (Resolve-Path $inj).Path -PassThru
+          if (-not $g.WaitForExit(15000)) { $g.Kill(); throw "injector GUI smoke timeout" }
+          Remove-Item Env:\ACCIVING_INJECTOR_GUI_SMOKE -ErrorAction SilentlyContinue
+          if ($g.ExitCode -ne 0) { throw "injector GUI smoke exit $($g.ExitCode)" }
+          Write-Host "injector GUI smoke OK"
           Write-Host "injector smoke OK"
 
       - name: Install UPX
