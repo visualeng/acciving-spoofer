@@ -64,7 +64,7 @@ jobs:
             if (Test-Path $marker) { Remove-Item $marker -Force }
             $p = Start-Process -FilePath $victim -ArgumentList "25000" -PassThru -WindowStyle Hidden
             Start-Sleep -Milliseconds 400
-            $method = if ($t.name -like "manual*") { "manual" } else { $t.name }
+            $method = if ($t.name -like "manual*") { "manual" } elseif ($t.name -like "stomp*") { "stomp" } else { $t.name }
             $a = @("--pid", $p.Id, "--dll", $t.dll, "--method", $method) + $t.extra
             & $inj @a
             $rc = $LASTEXITCODE
