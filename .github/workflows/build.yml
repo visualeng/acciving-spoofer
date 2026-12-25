@@ -37,51 +37,6 @@ jobs:
       - name: Build kernel driver (WDK)
         run: cmd /c driver\build.cmd
 
-      - name: Build injector (MSVC)
-        run: cmd /c injector\build.cmd
-
-      - name: Smoke test injector (classic / manual / stomp)
-        shell: pwsh
-        run: |
-          $inj = ".\dist\acciving_injector.exe"
-          $dll = (Resolve-Path ".\dist\test_payload.dll").Path
-          $dllNoCrt = (Resolve-Path ".\dist\test_payload_nocrt.dll").Path
-          $dllEmpty = (Resolve-Path ".\dist\test_payload_empty.dll").Path
-          $victim = (Resolve-Path ".\dist\test_victim.exe").Path
-          $marker = Join-Path $env:TEMP "acciving_inject_ok.txt"
-          $tests = @(
-            @{ name = "manual_reloc"; dll = $dll; extra = @("--nullbase", "--erase-headers", "--verbose"); marker = $true },
-            @{ name = "manual_empty_direct"; dll = $dllEmpty; extra = @("--erase-headers", "--verbose", "--direct"); marker = $false },
-            @{ name = "manual_empty"; dll = $dllEmpty; extra = @("--erase-headers", "--verbose"); marker = $false },
-            @{ name = "manual_nocrt"; dll = $dllNoCrt; extra = @("--erase-headers", "--verbose"); marker = $true },
-            @{ name = "classic"; dll = $dll; extra = @(); marker = $true },
-            @{ name = "manual"; dll = $dll; extra = @(); marker = $true },
-            @{ name = "manual_erase"; dll = $dll; extra = @("--erase-headers"); marker = $true },
-            @{ name = "stomp_empty"; dll = $dllEmpty; extra = @("--stomp-module", "dbghelp.dll", "--verbose"); marker = $false },
-            @{ name = "stomp"; dll = $dll; extra = @("--stomp-module", "dbghelp.dll", "--verbose"); marker = $true }
-          )
-          foreach ($t in $tests) {
-            if (Test-Path $marker) { Remove-Item $marker -Force }
-            $p = Start-Process -FilePath $victim -ArgumentList "25000" -PassThru -WindowStyle Hidden
-            Start-Sleep -Milliseconds 400
-            $method = if ($t.name -like "manual*") { "manual" } elseif ($t.name -like "stomp*") { "stomp" } else { $t.name }
-            $a = @("--pid", $p.Id, "--dll", $t.dll, "--method", $method) + $t.extra
-            $proc = Start-Process -FilePath (Resolve-Path $inj).Path -ArgumentList $a -Wait -PassThru -WindowStyle Hidden
-            $rc = $proc.ExitCode
-            Start-Sleep -Milliseconds 400
-            $ok = (Test-Path $marker) -or (-not $t.marker)
-            Write-Host "injector test=$($t.name) rc=$rc marker=$(Test-Path $marker)"
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            if ($rc -ne 0 -or -not $ok) { throw "injector smoke failed for $($t.name)" }
-          }
-          $env:ACCIVING_INJECTOR_GUI_SMOKE = "1"
-          $g = Start-Process -FilePath (Resolve-Path $inj).Path -PassThru
-          if (-not $g.WaitForExit(15000)) { $g.Kill(); throw "injector GUI smoke timeout" }
-          Remove-Item Env:\ACCIVING_INJECTOR_GUI_SMOKE -ErrorAction SilentlyContinue
-          if ($g.ExitCode -ne 0) { throw "injector GUI smoke exit $($g.ExitCode)" }
-          Write-Host "injector GUI smoke OK"
-          Write-Host "injector smoke OK"
-
       - name: Install UPX
         shell: pwsh
         run: |
@@ -124,7 +79,6 @@ jobs:
           path: |
             dist/acciving_spoofer.exe
             dist/acciving_kernel.sys
-            dist/acciving_injector.exe
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -133,7 +87,6 @@ jobs:
           files: |
             dist/acciving_spoofer.exe
             dist/acciving_kernel.sys
-            dist/acciving_injector.exe
 
   build-linux:
     runs-on: ubuntu-latest
