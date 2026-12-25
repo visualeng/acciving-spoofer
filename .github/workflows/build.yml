@@ -50,6 +50,7 @@ jobs:
           $victim = (Resolve-Path ".\dist\test_victim.exe").Path
           $marker = Join-Path $env:TEMP "acciving_inject_ok.txt"
           $tests = @(
+            @{ name = "manual_empty_direct"; dll = $dllEmpty; extra = @("--erase-headers", "--verbose", "--direct"); marker = $false },
             @{ name = "manual_empty"; dll = $dllEmpty; extra = @("--erase-headers", "--verbose"); marker = $false },
             @{ name = "manual_nocrt"; dll = $dllNoCrt; extra = @("--erase-headers", "--verbose"); marker = $true },
             @{ name = "classic"; dll = $dll; extra = @(); marker = $true },
