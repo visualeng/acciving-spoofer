@@ -35,6 +35,7 @@ typedef struct _ACC_FREE {
 } ACC_FREE;
 
 static bool g_verbose = false;
+static bool g_direct = false;
 
 static void logi(const wchar_t* fmt, ...) {
     va_list ap;
@@ -541,13 +542,21 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
     uint32_t entry = nt.OptionalHeader.AddressOfEntryPoint;
     if (entry) {
         DWORD ec = 0;
-        if (!run_entry(hProc, base, (uint64_t)stubMem, base + entry, &ec)) {
+        bool started;
+        if (g_direct) {
+            HANDLE th = rtl_create_thread(hProc, base + entry, base, &ec);
+            started = th != NULL;
+            if (th) CloseHandle(th);
+        } else {
+            started = run_entry(hProc, base, (uint64_t)stubMem, base + entry, &ec);
+        }
+        if (!started) {
             logerr(L"entry call failed: %lu", GetLastError());
             ok = false;
         } else {
             if (exit_code) *exit_code = ec;
             logok(L"manual map entry returned 0x%lX (base 0x%llX)", ec, (unsigned long long)base);
-            if (ec == 0 || ec >= 0x80000000UL) ok = false;
+            if (ec == 0 || ec >= 0x80000000UL || (g_direct && ec != 1)) ok = false;
         }
     }
     VirtualFreeEx(hProc, stubMem, 0, MEM_RELEASE);
@@ -749,6 +758,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--stomp-module" && i + 1 < argc) stompModule = argv[++i];
         else if (a == L"--erase-headers") eraseHeaders = true;
         else if (a == L"--verbose") g_verbose = true;
+        else if (a == L"--direct") g_direct = true;
         else { logerr(L"unknown arg: %ls", a.c_str()); usage(); return 2; }
     }
     if (!pid && !procName.empty()) pid = find_pid_by_name(procName);
