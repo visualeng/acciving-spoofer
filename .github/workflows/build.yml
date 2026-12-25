@@ -37,6 +37,33 @@ jobs:
       - name: Build kernel driver (WDK)
         run: cmd /c driver\build.cmd
 
+      - name: Build injector (MSVC)
+        run: cmd /c injector\build.cmd
+
+      - name: Smoke test injector (classic / manual / stomp)
+        shell: pwsh
+        run: |
+          $inj = ".\dist\acciving_injector.exe"
+          $dll = (Resolve-Path ".\dist\test_payload.dll").Path
+          $victim = (Resolve-Path ".\dist\test_victim.exe").Path
+          $marker = Join-Path $env:TEMP "acciving_inject_ok.txt"
+          foreach ($m in @("classic", "manual", "stomp")) {
+            if (Test-Path $marker) { Remove-Item $marker -Force }
+            $p = Start-Process -FilePath $victim -ArgumentList "25000" -PassThru -WindowStyle Hidden
+            Start-Sleep -Milliseconds 400
+            $a = @("--pid", $p.Id, "--dll", $dll, "--method", $m)
+            if ($m -eq "manual") { $a += "--erase-headers" }
+            if ($m -eq "stomp") { $a += "--stomp-module", "version.dll" }
+            & $inj @a
+            $rc = $LASTEXITCODE
+            Start-Sleep -Milliseconds 400
+            $ok = Test-Path $marker
+            Write-Host "injector method=$m rc=$rc marker=$ok"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            if ($rc -ne 0 -or -not $ok) { throw "injector smoke failed for method $m" }
+          }
+          Write-Host "injector smoke OK"
+
       - name: Install UPX
         shell: pwsh
         run: |
@@ -79,6 +106,7 @@ jobs:
           path: |
             dist/acciving_spoofer.exe
             dist/acciving_kernel.sys
+            dist/acciving_injector.exe
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -87,6 +115,7 @@ jobs:
           files: |
             dist/acciving_spoofer.exe
             dist/acciving_kernel.sys
+            dist/acciving_injector.exe
 
   build-linux:
     runs-on: ubuntu-latest
