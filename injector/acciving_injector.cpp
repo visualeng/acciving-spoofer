@@ -26,6 +26,7 @@
 #include <cstring>
 #include <cwchar>
 #include <cstdarg>
+#include <cstddef>
 
 #pragma comment(lib, "advapi32.lib")
 
@@ -447,7 +448,8 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
     std::vector<unsigned char> img(sizeOfImage, 0);
     uint32_t hdrCopy = sizeOfHeaders < data.size() ? sizeOfHeaders : (uint32_t)data.size();
     memcpy(img.data(), data.data(), hdrCopy);
-    IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(&nt);
+    IMAGE_SECTION_HEADER* sec = (IMAGE_SECTION_HEADER*)(data.data() + dos.e_lfanew +
+        offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt.FileHeader.SizeOfOptionalHeader);
     for (WORD i = 0; i < nt.FileHeader.NumberOfSections; i++) {
         uint32_t va = sec[i].VirtualAddress;
         uint32_t raw = sec[i].SizeOfRawData;
@@ -486,29 +488,15 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
             return false;
         }
     }
-    std::vector<uint8_t> zero(hdrCopy, 0);
     for (WORD i = 0; i < nt.FileHeader.NumberOfSections; i++) {
         uint32_t va = sec[i].VirtualAddress;
         uint32_t raw = sec[i].SizeOfRawData;
-        if (va >= img.size()) continue;
-        uint32_t writeLen = raw;
-        if (va + writeLen > img.size()) writeLen = (uint32_t)img.size() - va;
-        if (writeLen && sec[i].PointerToRawData + writeLen <= data.size()) {
-            if (!wpm(hProc, base + va, data.data() + sec[i].PointerToRawData, writeLen)) {
-                // the local buffer contains relocated/import-resolved bytes, write from img instead
-                if (!wpm(hProc, base + va, img.data() + va, writeLen)) {
-                    logerr(L"WriteProcessMemory section %u failed: %lu", i, GetLastError());
-                    VirtualFreeEx(hProc, (LPVOID)base, 0, MEM_RELEASE);
-                    return false;
-                }
-            } else {
-                // overwrite with relocated/resolved buffer
-                if (!wpm(hProc, base + va, img.data() + va, raw && va + raw <= img.size() ? raw : writeLen)) {
-                    logerr(L"WriteProcessMemory relocated section %u failed: %lu", i, GetLastError());
-                    VirtualFreeEx(hProc, (LPVOID)base, 0, MEM_RELEASE);
-                    return false;
-                }
-            }
+        if (va >= img.size() || !raw) continue;
+        if (va + raw > img.size()) raw = (uint32_t)img.size() - va;
+        if (!wpm(hProc, base + va, img.data() + va, raw)) {
+            logerr(L"WriteProcessMemory section %u failed: %lu", i, GetLastError());
+            VirtualFreeEx(hProc, (LPVOID)base, 0, MEM_RELEASE);
+            return false;
         }
     }
     for (WORD i = 0; i < nt.FileHeader.NumberOfSections; i++) {
@@ -607,7 +595,8 @@ static bool inject_stomp(HANDLE hProc, DWORD pid, const std::vector<unsigned cha
     std::vector<unsigned char> img(sizeOfImage, 0);
     uint32_t hdrCopy = sizeOfHeaders < data.size() ? sizeOfHeaders : (uint32_t)data.size();
     memcpy(img.data(), data.data(), hdrCopy);
-    IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(&nt);
+    IMAGE_SECTION_HEADER* sec = (IMAGE_SECTION_HEADER*)(data.data() + dos.e_lfanew +
+        offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt.FileHeader.SizeOfOptionalHeader);
     for (WORD i = 0; i < nt.FileHeader.NumberOfSections; i++) {
         uint32_t va = sec[i].VirtualAddress;
         uint32_t raw = sec[i].SizeOfRawData;
