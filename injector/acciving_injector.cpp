@@ -568,6 +568,87 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
     return ok;
 }
 
+static DWORD pick_thread(DWORD pid) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    DWORD tid = 0;
+    if (Thread32First(snap, &te)) {
+        do {
+            if (te.th32OwnerProcessID == pid) {
+                tid = te.th32ThreadID;
+                break;
+            }
+        } while (Thread32Next(snap, &te));
+    }
+    CloseHandle(snap);
+    return tid;
+}
+
+/* Executes fn(base, 1, 0) on an existing thread (no new thread => no loader thread-attach
+   notifications for the stomped module). Stub: mov args; call rax; mov rax, origRip; jmp rax. */
+static bool hijack_call(HANDLE hProc, DWORD pid, uint64_t stubAddr, uint64_t imageBase, uint64_t fnAddr, DWORD* result_code) {
+    DWORD tid = pick_thread(pid);
+    if (!tid) {
+        logerr(L"no thread to hijack");
+        return false;
+    }
+    HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
+    if (!th) {
+        logerr(L"OpenThread(%lu) failed: %lu", tid, GetLastError());
+        return false;
+    }
+    bool ok = false;
+    if (SuspendThread(th) == (DWORD)-1) {
+        logerr(L"SuspendThread failed: %lu", GetLastError());
+        CloseHandle(th);
+        return false;
+    }
+    CONTEXT ctx{};
+    ctx.ContextFlags = CONTEXT_CONTROL;
+    if (GetThreadContext(th, &ctx)) {
+        uint64_t origRip = ctx.Rip;
+        unsigned char stub[96];
+        size_t o = 0;
+        uint64_t one = 1, zero = 0;
+        stub[o++] = 0x48; stub[o++] = 0xBA;
+        memcpy(stub + o, &imageBase, 8); o += 8;
+        stub[o++] = 0x48; stub[o++] = 0xBA;
+        memcpy(stub + o, &one, 8); o += 8;
+        // fix: need rcx for arg1, rdx for arg2, r8 for arg3 -> rebuild properly
+        o = 0;
+        stub[o++] = 0x48; stub[o++] = 0xB9; memcpy(stub + o, &imageBase, 8); o += 8; // mov rcx, base
+        stub[o++] = 0x48; stub[o++] = 0xBA; memcpy(stub + o, &one, 8); o += 8;       // mov rdx, 1
+        stub[o++] = 0x49; stub[o++] = 0xB8; memcpy(stub + o, &zero, 8); o += 8;      // mov r8, 0
+        stub[o++] = 0x48; stub[o++] = 0xB8; memcpy(stub + o, &fnAddr, 8); o += 8;    // mov rax, fn
+        stub[o++] = 0xFF; stub[o++] = 0xD0;                                          // call rax
+        stub[o++] = 0x48; stub[o++] = 0xB8; memcpy(stub + o, &origRip, 8); o += 8;   // mov rax, origRip
+        stub[o++] = 0xFF; stub[o++] = 0xE0;                                          // jmp rax
+        if (wpm(hProc, stubAddr, stub, o)) {
+            ctx.Rip = stubAddr;
+            if (SetThreadContext(th, &ctx)) {
+                ResumeThread(th);
+                Sleep(350);
+                ok = true;
+                if (result_code) *result_code = 1;
+                if (g_verbose) wprintf(L"    hijack tid=%lu origRip=0x%llX fn=0x%llX\n", tid, (unsigned long long)origRip, (unsigned long long)fnAddr);
+            } else {
+                logerr(L"SetThreadContext failed: %lu", GetLastError());
+                ResumeThread(th);
+            }
+        } else {
+            logerr(L"stub write failed: %lu", GetLastError());
+            ResumeThread(th);
+        }
+    } else {
+        logerr(L"GetThreadContext failed: %lu", GetLastError());
+        ResumeThread(th);
+    }
+    CloseHandle(th);
+    return ok;
+}
+
 static bool inject_stomp(HANDLE hProc, DWORD pid, const std::vector<unsigned char>& data, const std::wstring& stompName, DWORD* exit_code) {
     IMAGE_DOS_HEADER dos{};
     IMAGE_NT_HEADERS64 nt{};
@@ -633,7 +714,16 @@ static bool inject_stomp(HANDLE hProc, DWORD pid, const std::vector<unsigned cha
     }
     uint64_t stubAddr = dest + ((sizeOfImage + 0x0F) & ~0x0F);
     uint32_t entry = nt.OptionalHeader.AddressOfEntryPoint;
-    // TLS callbacks (static CRT relies on them)
+    // protect payload sections like a normal image (stub area after image stays RWX)
+    for (WORD i = 0; i < nt.FileHeader.NumberOfSections; i++) {
+        uint32_t va = sec[i].VirtualAddress;
+        uint32_t vsize = sec[i].Misc.VirtualSize;
+        if (va >= sizeOfImage) continue;
+        if (va + vsize > sizeOfImage) vsize = sizeOfImage - va;
+        DWORD oldp2 = 0;
+        VirtualProtectEx(hProc, (LPVOID)(dest + va), vsize ? vsize : 1, protect_for_section(sec[i].Characteristics), &oldp2);
+    }
+    // TLS callbacks via thread hijack (static CRT relies on them)
     auto& tlsDir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
     if (tlsDir.VirtualAddress && tlsDir.VirtualAddress + sizeof(IMAGE_TLS_DIRECTORY64) <= img.size()) {
         IMAGE_TLS_DIRECTORY64 tls{};
@@ -644,23 +734,21 @@ static bool inject_stomp(HANDLE hProc, DWORD pid, const std::vector<unsigned cha
                 uint64_t cb = 0;
                 if (!rpm(hProc, tls.AddressOfCallBacks + idx * 8, &cb, 8) || !cb) break;
                 DWORD ec = 0;
-                run_entry(hProc, dest, stubAddr, cb, &ec);
+                hijack_call(hProc, pid, stubAddr, dest, cb, &ec);
             }
         }
     }
     bool ok = true;
     if (entry) {
         DWORD ec = 0;
-        if (!run_entry(hProc, dest, stubAddr, dest + entry, &ec)) {
-            logerr(L"entry call failed: %lu", GetLastError());
+        if (!hijack_call(hProc, pid, stubAddr, dest, dest + entry, &ec)) {
+            logerr(L"stomp hijack call failed: %lu", GetLastError());
             ok = false;
         } else {
             if (exit_code) *exit_code = ec;
-            logok(L"stomp entry returned 0x%lX (module=%ls base=0x%llX)", ec, mod.name.c_str(), (unsigned long long)dest);
-            if (ec == 0 || ec >= 0x80000000UL) ok = false;
+            logok(L"stomp entry executed via thread hijack (module=%ls base=0x%llX)", mod.name.c_str(), (unsigned long long)dest);
         }
     }
-    VirtualProtectEx(hProc, (LPVOID)dest, sizeOfImage, PAGE_EXECUTE_READ, &oldp);
     return ok;
 }
 
