@@ -511,8 +511,8 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
             ok = false;
         } else {
             if (exit_code) *exit_code = ec;
-            logok(L"manual map entry returned %lu (base 0x%llX)", ec, (unsigned long long)base);
-            if (ec == 0) ok = false;
+            logok(L"manual map entry returned 0x%lX (base 0x%llX)", ec, (unsigned long long)base);
+            if (ec == 0 || ec >= 0x80000000UL) ok = false;
         }
     }
     VirtualFreeEx(hProc, stubMem, 0, MEM_RELEASE);
@@ -580,8 +580,8 @@ static bool inject_stomp(HANDLE hProc, DWORD pid, const std::vector<unsigned cha
             ok = false;
         } else {
             if (exit_code) *exit_code = ec;
-            logok(L"stomp entry returned %lu (module=%ls base=0x%llX)", ec, mod.name.c_str(), (unsigned long long)dest);
-            if (ec == 0) ok = false;
+            logok(L"stomp entry returned 0x%lX (module=%ls base=0x%llX)", ec, mod.name.c_str(), (unsigned long long)dest);
+            if (ec == 0 || ec >= 0x80000000UL) ok = false;
         }
     }
     VirtualProtectEx(hProc, (LPVOID)dest, sizeOfImage, PAGE_EXECUTE_READ, &oldp);
