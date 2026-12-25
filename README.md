@@ -91,14 +91,12 @@ acciving_spoofer.exe --reapply
 
 ## Acciving Injector (Windows x64)
 
-Отдельный **GUI-приложение** `acciving_injector.exe` (исходник `injector/acciving_injector.cpp`, Win32 GUI, сборка MSVC в CI, smoke-тесты на реальной инъекции в `injector/`). Запуск без аргументов открывает окно с меню:
+Отдельное **GUI-приложение** `acciving_injector.exe` (исходник `injector/acciving_injector.cpp`, Win32 GUI, сборка MSVC в CI, smoke-тесты на реальной инъекции в `injector/`). Запуск без аргументов открывает окно в стиле классических инжекторов:
 
-- PROCESS — выпадающий список процессов (кнопка Refresh), можно ввести PID или имя вручную
-- PAYLOAD DLL — путь к DLL + Browse...
-- METHOD — Classic (LoadLibraryW) / Manual map (stealth) / Module stomp + hijack
-- STOMP MODULE — модуль для stomp (по умолчанию `dbghelp.dll`)
-- чекбоксы `Erase PE headers` и `Verbose log`
-- кнопка **INJECT** и лог-консоль с результатом
+- `Process Name:` — поле процесса + кнопка **Select** (окно со списком запущенных процессов, Refresh, двойной клик / Select); можно вписать имя или PID вручную
+- группа **Inject List** — кнопки **Add DLL** (мультивыбор файлов), **Enable/Disable**, **Remove**, **Clear** и таблица `DLL Name / State` (enabled/disabled)
+- **Settings** — метод (`Classic (LoadLibraryW)` / `Manual map (stealth)` / `Module stomp + hijack`), stomp-модуль (по умолчанию `dbghelp.dll`), чекбоксы `Erase PE headers` и `Verbose log`; сохраняется в `%APPDATA%\Acciving\injector.ini`
+- **About** — справка, большая кнопка **Inject** — инжектит все enabled DLL из списка в фоне; лог по каждой DLL пишется в `%APPDATA%\Acciving\injector.log`
 
 CLI-режим для автоматизации (тот же exe, без окна):
 
