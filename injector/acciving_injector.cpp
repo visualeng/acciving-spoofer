@@ -174,10 +174,15 @@ static bool find_remote_module(DWORD pid, const std::wstring& dll_name, RemoteMo
     return false;
 }
 
+typedef struct _ACC_CLIENT_ID {
+    HANDLE UniqueProcess;
+    HANDLE UniqueThread;
+} ACC_CLIENT_ID, *PACC_CLIENT_ID;
+
 typedef NTSTATUS(NTAPI* PFN_RtlCreateUserThread)(
     HANDLE Process, PSECURITY_DESCRIPTOR SecurityDescriptor, BOOLEAN CreateSuspended,
     ULONG StackZeroBits, SIZE_T StackReserve, SIZE_T StackCommit,
-    PVOID StartAddress, PVOID StartParameter, PHANDLE Thread, PCLIENT_ID ClientId);
+    PVOID StartAddress, PVOID StartParameter, PHANDLE Thread, PACC_CLIENT_ID ClientId);
 
 static HANDLE rtl_create_thread(HANDLE hProc, uint64_t start, uint64_t param, DWORD* exit_code) {
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
