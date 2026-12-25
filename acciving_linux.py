@@ -24,7 +24,7 @@ import sys
 import uuid
 from datetime import datetime
 
-VERSION = "8.1.0"
+VERSION = "8.2.0"
 
 DMI_DIR = "/sys/class/dmi/id"
 DMI_FIELDS = [
