@@ -49,10 +49,10 @@ jobs:
           $victim = (Resolve-Path ".\dist\test_victim.exe").Path
           $marker = Join-Path $env:TEMP "acciving_inject_ok.txt"
           $tests = @(
+            @{ name = "manual_nocrt"; dll = $dllNoCrt; extra = @("--erase-headers") },
             @{ name = "classic"; dll = $dll; extra = @() },
             @{ name = "manual"; dll = $dll; extra = @() },
             @{ name = "manual_erase"; dll = $dll; extra = @("--erase-headers") },
-            @{ name = "manual_nocrt"; dll = $dllNoCrt; extra = @("--erase-headers") },
             @{ name = "stomp"; dll = $dll; extra = @("--stomp-module", "version.dll") }
           )
           foreach ($t in $tests) {
