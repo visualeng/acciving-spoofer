@@ -1,6 +1,6 @@
 # Maintainer: visualeng
 pkgname=acciving-spoofer
-pkgver=8.1.0
+pkgver=8.2.0
 pkgrel=1
 pkgdesc="Acciving Spoofer — Linux HWID toolkit / diagnostics (Arch Linux, CachyOS)"
 arch=('any')
