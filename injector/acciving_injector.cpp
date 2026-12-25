@@ -27,6 +27,7 @@
 #include <cwchar>
 #include <cstdarg>
 #include <cstddef>
+#include <initializer_list>
 
 #pragma comment(lib, "advapi32.lib")
 
@@ -623,22 +624,31 @@ static bool hijack_call(HANDLE hProc, DWORD pid, uint64_t stubAddr, uint64_t ima
     ctx.ContextFlags = CONTEXT_CONTROL;
     if (GetThreadContext(th, &ctx)) {
         uint64_t origRip = ctx.Rip;
-        unsigned char stub[96];
+        unsigned char stub[128];
         size_t o = 0;
         uint64_t one = 1, zero = 0;
-        stub[o++] = 0x48; stub[o++] = 0xBA;
-        memcpy(stub + o, &imageBase, 8); o += 8;
-        stub[o++] = 0x48; stub[o++] = 0xBA;
-        memcpy(stub + o, &one, 8); o += 8;
-        // fix: need rcx for arg1, rdx for arg2, r8 for arg3 -> rebuild properly
-        o = 0;
-        stub[o++] = 0x48; stub[o++] = 0xB9; memcpy(stub + o, &imageBase, 8); o += 8; // mov rcx, base
-        stub[o++] = 0x48; stub[o++] = 0xBA; memcpy(stub + o, &one, 8); o += 8;       // mov rdx, 1
-        stub[o++] = 0x49; stub[o++] = 0xB8; memcpy(stub + o, &zero, 8); o += 8;      // mov r8, 0
-        stub[o++] = 0x48; stub[o++] = 0xB8; memcpy(stub + o, &fnAddr, 8); o += 8;    // mov rax, fn
-        stub[o++] = 0xFF; stub[o++] = 0xD0;                                          // call rax
-        stub[o++] = 0x48; stub[o++] = 0xB8; memcpy(stub + o, &origRip, 8); o += 8;   // mov rax, origRip
-        stub[o++] = 0xFF; stub[o++] = 0xE0;                                          // jmp rax
+        auto emit = [&](std::initializer_list<unsigned char> bs) {
+            for (unsigned char b : bs) stub[o++] = b;
+        };
+        auto imm64 = [&](uint64_t v) {
+            memcpy(stub + o, &v, 8);
+            o += 8;
+        };
+        // align stack and save origRsp/origRip
+        emit({0x4C, 0x8B, 0xDC});                 // mov r11, rsp
+        emit({0x48, 0x83, 0xE4, 0xF0});           // and rsp, -16
+        emit({0x48, 0x83, 0xEC, 0x30});           // sub rsp, 0x30
+        emit({0x4C, 0x89, 0x5C, 0x24, 0x20});     // mov [rsp+0x20], r11  (origRsp)
+        emit({0x49, 0xBB}); imm64(origRip);       // mov r11, origRip
+        emit({0x4C, 0x89, 0x5C, 0x24, 0x28});     // mov [rsp+0x28], r11  (origRip)
+        emit({0x48, 0xB9}); imm64(imageBase);     // mov rcx, base
+        emit({0x48, 0xBA}); imm64(one);           // mov rdx, 1
+        emit({0x49, 0xB8}); imm64(zero);          // mov r8, 0
+        emit({0x48, 0xB8}); imm64(fnAddr);        // mov rax, fn
+        emit({0xFF, 0xD0});                       // call rax
+        emit({0x4C, 0x8B, 0x5C, 0x24, 0x28});     // mov r11, [rsp+0x28] (origRip)
+        emit({0x48, 0x8B, 0x64, 0x24, 0x20});     // mov rsp, [rsp+0x20] (origRsp)
+        emit({0x41, 0xFF, 0xE3});                 // jmp r11
         if (wpm(hProc, stubAddr, stub, o)) {
             ctx.Rip = stubAddr;
             if (SetThreadContext(th, &ctx)) {
