@@ -89,6 +89,25 @@ acciving_spoofer.exe --reapply
 
 Требуются права администратора (кроме `--dry-run`, `--verify`, `--snapshot`, `--list-snapshots`).
 
+## Acciving Injector (Windows x64)
+
+Отдельный `acciving_injector.exe` (исходник `injector/acciving_injector.cpp`, сборка MSVC в CI, smoke-тесты на реальной инъекции в `injector/`):
+
+```powershell
+acciving_injector.exe --pid 1234 --dll C:\path\payload.dll --method manual [--erase-headers] [--verbose]
+acciving_injector.exe --proc game.exe --dll C:\path\payload.dll --method stomp [--stomp-module dbghelp.dll]
+acciving_injector.exe                # интерактивное меню
+```
+
+- `classic` — `LoadLibraryW` в удалённом потоке.
+- `manual` — ручной маппинг: секции в `VirtualAllocEx` (предпочтительный base, fallback любой + релокации), резолв импортов через экспорты удалённых модулей (включая forwarders `KERNEL32 -> KERNELBASE`), вызов TLS-колбэков, вход через `RtlCreateUserThread` + стаб, `--erase-headers`, посекционные права RX/RW/RO, нет записи в PEB module list.
+- `stomp` — module stomping: payload (с релокациями/импортами) кладётся в память уже загруженного легитимного модуля цели (`--stomp-module`, по умолчанию `version.dll`; модуль должен быть не меньше `SizeOfImage` payload, при необходимости грузится), вызов entry через **хайджест существующего потока** (Suspend/GetContext/SetContext, стаб выравнивает стек, вызывает entry и возвращает поток на origRip) — без создания нового потока, чтобы загрузчик не дёргал старый entry перезаписанного модуля.
+- `--verbose`, `--direct`, `--nullbase` — диагностика/тесты.
+
+CI прогоняет: classic, manual (обычный, `--erase-headers`, no-CRT payload, non-preferred base, direct), stomp (empty и CRT payload) — маркер из DllMain подтверждает выполнение.
+
+Оговорка: «не детектится античитами» на 100% не гарантируется — kernel-level AC умеют ловить unbacked-память, stomping (сравнение с образом на диске) и подозрительные потоки; для максимальной скрытности следующий шаг — kernel-assisted инъекция через наш драйвер.
+
 ## Linux (Arch Linux / CachyOS)
 
 Начиная с v7.0.0 есть Linux-версия на том же движке TUI (минималистичный дизайн, крупный ASCII-логотип, градиенты, хаотичная boot-анимация).
