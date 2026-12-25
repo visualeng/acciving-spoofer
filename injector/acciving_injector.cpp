@@ -208,9 +208,11 @@ static HANDLE rtl_create_thread(HANDLE hProc, uint64_t start, uint64_t param, DW
     return hThread;
 }
 
-static uint64_t remote_export(HANDLE hProc, uint64_t modBase, const char* func, uint16_t ordinal) {
+static uint64_t remote_export(HANDLE hProc, DWORD pid, uint64_t modBase, const char* func, uint16_t ordinal, int depth) {
     IMAGE_DOS_HEADER dos{};
     IMAGE_NT_HEADERS64 nt{};
+    uint32_t rva = 0;
+    if (depth > 5) return 0;
     if (!rpm(hProc, modBase, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE) return 0;
     if (!rpm(hProc, modBase + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE) return 0;
     uint32_t expRva = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
@@ -222,28 +224,49 @@ static uint64_t remote_export(HANDLE hProc, uint64_t modBase, const char* func, 
         if (ordinal < exp.Base) return 0;
         uint32_t idx = (uint32_t)(ordinal - exp.Base);
         if (idx >= exp.NumberOfFunctions) return 0;
-        uint32_t rva = 0;
         if (!rpm(hProc, modBase + exp.AddressOfFunctions + (uint64_t)idx * 4, &rva, 4) || !rva) return 0;
-        return modBase + rva;
-    }
-    if (!func || !exp.NumberOfNames) return 0;
-    std::vector<uint32_t> names(exp.NumberOfNames), funcs(exp.NumberOfFunctions);
-    std::vector<uint16_t> ords(exp.NumberOfNames);
-    if (!rpm(hProc, modBase + exp.AddressOfNames, names.data(), names.size() * 4)) return 0;
-    if (!rpm(hProc, modBase + exp.AddressOfNameOrdinals, ords.data(), ords.size() * 2)) return 0;
-    if (!rpm(hProc, modBase + exp.AddressOfFunctions, funcs.data(), funcs.size() * 4)) return 0;
-    char nameBuf[256];
-    for (DWORD i = 0; i < exp.NumberOfNames; i++) {
-        nameBuf[0] = 0;
-        if (!rpm(hProc, modBase + names[i], nameBuf, sizeof(nameBuf) - 1)) continue;
-        nameBuf[sizeof(nameBuf) - 1] = 0;
-        if (strcmp(nameBuf, func) == 0) {
-            uint16_t o = ords[i];
-            if (o >= funcs.size() || !funcs[o]) return 0;
-            return modBase + funcs[o];
+    } else {
+        bool found = false;
+        if (!func || !exp.NumberOfNames) return 0;
+        std::vector<uint32_t> names(exp.NumberOfNames), funcs(exp.NumberOfFunctions);
+        std::vector<uint16_t> ords(exp.NumberOfNames);
+        if (!rpm(hProc, modBase + exp.AddressOfNames, names.data(), names.size() * 4)) return 0;
+        if (!rpm(hProc, modBase + exp.AddressOfNameOrdinals, ords.data(), ords.size() * 2)) return 0;
+        if (!rpm(hProc, modBase + exp.AddressOfFunctions, funcs.data(), funcs.size() * 4)) return 0;
+        char nameBuf[256];
+        for (DWORD i = 0; i < exp.NumberOfNames; i++) {
+            nameBuf[0] = 0;
+            if (!rpm(hProc, modBase + names[i], nameBuf, sizeof(nameBuf) - 1)) continue;
+            nameBuf[sizeof(nameBuf) - 1] = 0;
+            if (strcmp(nameBuf, func) == 0) {
+                uint16_t o = ords[i];
+                if (o >= funcs.size() || !funcs[o]) return 0;
+                rva = funcs[o];
+                found = true;
+                break;
+            }
         }
+        if (!found || !rva) return 0;
     }
-    return 0;
+    if (rva >= expRva && rva < expRva + expSize) {
+        // forwarder string "DLL.Function" (e.g. KERNEL32 -> KERNELBASE)
+        char fwd[256];
+        fwd[0] = 0;
+        if (!rpm(hProc, modBase + rva, fwd, sizeof(fwd) - 1)) return 0;
+        fwd[sizeof(fwd) - 1] = 0;
+        char* dot = strchr(fwd, '.');
+        if (!dot) return 0;
+        *dot = 0;
+        const char* fname = dot + 1;
+        std::wstring dllw;
+        for (const char* p = fwd; *p; p++) dllw.push_back((wchar_t)(unsigned char)*p);
+        dllw += L".dll";
+        RemoteModule fm{};
+        if (!find_remote_module(pid, dllw, fm)) return 0;
+        if (fname[0] == '#') return remote_export(hProc, pid, fm.base, NULL, (uint16_t)atoi(fname + 1), depth + 1);
+        return remote_export(hProc, pid, fm.base, fname, 0, depth + 1);
+    }
+    return modBase + rva;
 }
 
 static bool load_remote_library(HANDLE hProc, DWORD pid, const std::wstring& dllPath, RemoteModule& outMod) {
@@ -365,10 +388,10 @@ static bool resolve_imports(std::vector<unsigned char>& img, HANDLE hProc, DWORD
             uint64_t target = 0;
             if (thunk & IMAGE_ORDINAL_FLAG64) {
                 uint16_t ord = (uint16_t)(thunk & 0xFFFF);
-                target = remote_export(hProc, mod.base, NULL, ord);
+                target = remote_export(hProc, pid, mod.base, NULL, ord, 0);
             } else {
                 const char* fname = (const char*)(img.data() + (thunk & 0x7FFFFFFF) + 2);
-                target = remote_export(hProc, mod.base, fname, 0);
+                target = remote_export(hProc, pid, mod.base, fname, 0, 0);
             }
             if (!target) {
                 logerr(L"failed to resolve import in %ls", wname.c_str());
