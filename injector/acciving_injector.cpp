@@ -37,6 +37,7 @@ typedef struct _ACC_FREE {
 
 static bool g_verbose = false;
 static bool g_direct = false;
+static bool g_nullbase = false;
 
 static void logi(const wchar_t* fmt, ...) {
     va_list ap;
@@ -458,7 +459,7 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
             memcpy(img.data() + va, data.data() + ptr, raw);
         }
     }
-    uint64_t base = (uint64_t)VirtualAllocEx(hProc, (LPVOID)prefBase, sizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    uint64_t base = (uint64_t)VirtualAllocEx(hProc, g_nullbase ? NULL : (LPVOID)prefBase, sizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!base) {
         base = (uint64_t)VirtualAllocEx(hProc, NULL, sizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     }
@@ -764,6 +765,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--erase-headers") eraseHeaders = true;
         else if (a == L"--verbose") g_verbose = true;
         else if (a == L"--direct") g_direct = true;
+        else if (a == L"--nullbase") g_nullbase = true;
         else { logerr(L"unknown arg: %ls", a.c_str()); usage(); return 2; }
     }
     if (!pid && !procName.empty()) pid = find_pid_by_name(procName);
