@@ -620,6 +620,17 @@ static bool inject_stomp(HANDLE hProc, DWORD pid, const std::vector<unsigned cha
         logerr(L"WriteProcessMemory failed: %lu", GetLastError());
         return false;
     }
+    if (g_verbose) {
+        unsigned char rb[16] = {0};
+        uint32_t ent = nt.OptionalHeader.AddressOfEntryPoint;
+        if (rpm(hProc, dest + ent, rb, 16)) {
+            wprintf(L"    stomp entry 0x%llX bytes:", (unsigned long long)(dest + ent));
+            for (int i = 0; i < 16; i++) wprintf(L" %02X", rb[i]);
+            wprintf(L"\n");
+        } else {
+            wprintf(L"    stomp entry rpm failed: %lu\n", GetLastError());
+        }
+    }
     uint64_t stubAddr = dest + ((sizeOfImage + 0x0F) & ~0x0F);
     uint32_t entry = nt.OptionalHeader.AddressOfEntryPoint;
     // TLS callbacks (static CRT relies on them)
