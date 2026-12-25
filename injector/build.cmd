@@ -22,9 +22,12 @@ if errorlevel 1 exit /b 1
 cl /nologo /O2 /MT /LD test_payload.c /Fe:"..\dist\test_payload.dll"
 if errorlevel 1 exit /b 1
 
+cl /nologo /O2 /LD /NODEFAULTLIB /ENTRY:DllMain /GS- test_payload_nocrt.c /Fe:"..\dist\test_payload_nocrt.dll"
+if errorlevel 1 exit /b 1
+
 cl /nologo /O2 /MT test_victim.c /Fe:"..\dist\test_victim.exe"
 if errorlevel 1 exit /b 1
 
 echo BUILT injector + tests
-dir "..\dist\acciving_injector.exe" "..\dist\test_payload.dll" "..\dist\test_victim.exe"
+dir "..\dist\acciving_injector.exe" "..\dist\test_payload.dll" "..\dist\test_payload_nocrt.dll" "..\dist\test_victim.exe"
 exit /b 0
