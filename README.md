@@ -89,31 +89,6 @@ acciving_spoofer.exe --reapply
 
 Требуются права администратора (кроме `--dry-run`, `--verify`, `--snapshot`, `--list-snapshots`).
 
-## Acciving Injector (Windows x64)
-
-Отдельное **GUI-приложение** `acciving_injector.exe` (исходник `injector/acciving_injector.cpp`, Win32 GUI, сборка MSVC в CI, smoke-тесты на реальной инъекции в `injector/`). Запуск без аргументов открывает окно в стиле классических инжекторов:
-
-- `Process Name:` — поле процесса + кнопка **Select** (окно со списком запущенных процессов, Refresh, двойной клик / Select); можно вписать имя или PID вручную
-- группа **Inject List** — кнопки **Add DLL** (мультивыбор файлов), **Enable/Disable**, **Remove**, **Clear** и таблица `DLL Name / State` (enabled/disabled)
-- **Settings** — метод (`Classic (LoadLibraryW)` / `Manual map (stealth)` / `Module stomp + hijack`), stomp-модуль (по умолчанию `dbghelp.dll`), чекбоксы `Erase PE headers` и `Verbose log`; сохраняется в `%APPDATA%\Acciving\injector.ini`
-- **About** — справка, большая кнопка **Inject** — инжектит все enabled DLL из списка в фоне; лог по каждой DLL пишется в `%APPDATA%\Acciving\injector.log`
-
-CLI-режим для автоматизации (тот же exe, без окна):
-
-```powershell
-acciving_injector.exe --pid 1234 --dll C:\path\payload.dll --method manual [--erase-headers] [--verbose]
-acciving_injector.exe --proc game.exe --dll C:\path\payload.dll --method stomp [--stomp-module dbghelp.dll]
-```
-
-- `classic` — `LoadLibraryW` в удалённом потоке.
-- `manual` — ручной маппинг: секции в `VirtualAllocEx` (предпочтительный base, fallback любой + релокации), резолв импортов через экспорты удалённых модулей (включая forwarders `KERNEL32 -> KERNELBASE`), вызов TLS-колбэков, вход через `RtlCreateUserThread` + стаб, `--erase-headers`, посекционные права RX/RW/RO, нет записи в PEB module list.
-- `stomp` — module stomping: payload (с релокациями/импортами) кладётся в память уже загруженного легитимного модуля цели (`--stomp-module`, по умолчанию `version.dll`; модуль должен быть не меньше `SizeOfImage` payload, при необходимости грузится), вызов entry через **хайджест существующего потока** (Suspend/GetContext/SetContext, стаб выравнивает стек, вызывает entry и возвращает поток на origRip) — без создания нового потока, чтобы загрузчик не дёргал старый entry перезаписанного модуля.
-- `--verbose`, `--direct`, `--nullbase` — диагностика/тесты.
-
-CI прогоняет: classic, manual (обычный, `--erase-headers`, no-CRT payload, non-preferred base, direct), stomp (empty и CRT payload) — маркер из DllMain подтверждает выполнение.
-
-Оговорка: «не детектится античитами» на 100% не гарантируется — kernel-level AC умеют ловить unbacked-память, stomping (сравнение с образом на диске) и подозрительные потоки; для максимальной скрытности следующий шаг — kernel-assisted инъекция через наш драйвер.
-
 ## Linux (Arch Linux / CachyOS)
 
 Начиная с v7.0.0 есть Linux-версия на том же движке TUI (минималистичный дизайн, крупный ASCII-логотип, градиенты, хаотичная boot-анимация).
