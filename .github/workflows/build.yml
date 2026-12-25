@@ -45,22 +45,29 @@ jobs:
         run: |
           $inj = ".\dist\acciving_injector.exe"
           $dll = (Resolve-Path ".\dist\test_payload.dll").Path
+          $dllNoCrt = (Resolve-Path ".\dist\test_payload_nocrt.dll").Path
           $victim = (Resolve-Path ".\dist\test_victim.exe").Path
           $marker = Join-Path $env:TEMP "acciving_inject_ok.txt"
-          foreach ($m in @("classic", "manual", "stomp")) {
+          $tests = @(
+            @{ name = "classic"; dll = $dll; extra = @() },
+            @{ name = "manual"; dll = $dll; extra = @() },
+            @{ name = "manual_erase"; dll = $dll; extra = @("--erase-headers") },
+            @{ name = "manual_nocrt"; dll = $dllNoCrt; extra = @("--erase-headers") },
+            @{ name = "stomp"; dll = $dll; extra = @("--stomp-module", "version.dll") }
+          )
+          foreach ($t in $tests) {
             if (Test-Path $marker) { Remove-Item $marker -Force }
             $p = Start-Process -FilePath $victim -ArgumentList "25000" -PassThru -WindowStyle Hidden
             Start-Sleep -Milliseconds 400
-            $a = @("--pid", $p.Id, "--dll", $dll, "--method", $m)
-            if ($m -eq "manual") { $a += "--erase-headers" }
-            if ($m -eq "stomp") { $a += "--stomp-module", "version.dll" }
+            $method = if ($t.name -like "manual*") { "manual" } else { $t.name }
+            $a = @("--pid", $p.Id, "--dll", $t.dll, "--method", $method) + $t.extra
             & $inj @a
             $rc = $LASTEXITCODE
             Start-Sleep -Milliseconds 400
             $ok = Test-Path $marker
-            Write-Host "injector method=$m rc=$rc marker=$ok"
+            Write-Host "injector test=$($t.name) rc=$rc marker=$ok"
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            if ($rc -ne 0 -or -not $ok) { throw "injector smoke failed for method $m" }
+            if ($rc -ne 0 -or -not $ok) { throw "injector smoke failed for $($t.name)" }
           }
           Write-Host "injector smoke OK"
 
