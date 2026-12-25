@@ -19,12 +19,15 @@
 
 #include <windows.h>
 #include <tlhelp32.h>
+#include <commdlg.h>
 #include <vector>
 #include <string>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
+#include <algorithm>
+#include <shellapi.h>
 #include <cstdarg>
 #include <cstddef>
 #include <initializer_list>
@@ -40,38 +43,62 @@ static bool g_verbose = false;
 static bool g_direct = false;
 static bool g_nullbase = false;
 
-static void logi(const wchar_t* fmt, ...) {
+static std::wstring g_logText;
+static bool g_cli_stdout = false;
+
+static void log_append(const std::wstring& line) {
+    std::wstring s = line;
+    while (!s.empty() && (s.back() == L'\r' || s.back() == L'\n')) s.pop_back();
+    g_logText += s + L"\r\n";
+    if (g_cli_stdout) {
+        HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (h && h != INVALID_HANDLE_VALUE) {
+            std::wstring out = s + L"\r\n";
+            int n = WideCharToMultiByte(CP_UTF8, 0, out.c_str(), (int)out.size(), NULL, 0, NULL, NULL);
+            if (n > 0) {
+                std::string u((size_t)n, 0);
+                WideCharToMultiByte(CP_UTF8, 0, out.c_str(), (int)out.size(), &u[0], n, NULL, NULL);
+                DWORD wr = 0;
+                WriteFile(h, u.data(), (DWORD)n, &wr, NULL);
+            }
+        }
+    }
+}
+
+static void vlog(const wchar_t* fmt, ...) {
+    wchar_t buf[2048];
     va_list ap;
     va_start(ap, fmt);
-    wprintf(L"[i] ");
-    vwprintf(fmt, ap);
-    wprintf(L"\n");
+    _vsnwprintf_s(buf, _TRUNCATE, fmt, ap);
     va_end(ap);
+    log_append(buf);
+}
+
+static void logi(const wchar_t* fmt, ...) {
+    wchar_t tmp[1800];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnwprintf_s(tmp, _TRUNCATE, fmt, ap);
+    va_end(ap);
+    log_append(std::wstring(L"[i] ") + tmp);
 }
 
 static void logok(const wchar_t* fmt, ...) {
+    wchar_t tmp[1800];
     va_list ap;
     va_start(ap, fmt);
-    wprintf(L"[+] ");
-    vwprintf(fmt, ap);
-    wprintf(L"\n");
+    _vsnwprintf_s(tmp, _TRUNCATE, fmt, ap);
     va_end(ap);
+    log_append(std::wstring(L"[+] ") + tmp);
 }
 
 static void logerr(const wchar_t* fmt, ...) {
+    wchar_t tmp[1800];
     va_list ap;
     va_start(ap, fmt);
-    wprintf(L"[!] ");
-    vwprintf(fmt, ap);
-    wprintf(L"\n");
+    _vsnwprintf_s(tmp, _TRUNCATE, fmt, ap);
     va_end(ap);
-}
-
-static void wait_enter() {
-    wprintf(L"  press enter...");
-    fflush(stdout);
-    int c;
-    while ((c = getwchar()) != L'\n' && c != WEOF) {}
+    log_append(std::wstring(L"[!] ") + tmp);
 }
 
 static std::wstring lower(std::wstring s) {
@@ -404,7 +431,7 @@ static bool resolve_imports(std::vector<unsigned char>& img, HANDLE hProc, DWORD
                 return false;
             }
             if (g_verbose) {
-                wprintf(L"    import %ls!%hs -> 0x%llX\n", wname.c_str(),
+                vlog(L"    import %ls!%hs -> 0x%llX\n", wname.c_str(),
                         (thunk & IMAGE_ORDINAL_FLAG64) ? "#ord" : (const char*)(img.data() + (thunk & 0x7FFFFFFF) + 2),
                         (unsigned long long)target);
             }
@@ -469,7 +496,7 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
         return false;
     }
     if (g_verbose) {
-        wprintf(L"    manual map: pref=0x%llX base=0x%llX size=0x%X entry=0x%X\n",
+        vlog(L"    manual map: pref=0x%llX base=0x%llX size=0x%X entry=0x%X\n",
                 (unsigned long long)prefBase, (unsigned long long)base, sizeOfImage,
                 nt.OptionalHeader.AddressOfEntryPoint);
     }
@@ -510,7 +537,7 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
         DWORD prot = protect_for_section(sec[i].Characteristics);
         BOOL vp = VirtualProtectEx(hProc, (LPVOID)(base + va), vsize ? vsize : 1, prot, &oldp);
         if (!vp && g_verbose) {
-            wprintf(L"    VirtualProtectEx sec %u va=0x%X vsize=0x%X prot=0x%lX failed: %lu\n",
+            vlog(L"    VirtualProtectEx sec %u va=0x%X vsize=0x%X prot=0x%lX failed: %lu\n",
                     i, va, vsize, prot, GetLastError());
         }
     }
@@ -518,11 +545,11 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
         unsigned char rb[32] = {0};
         uint32_t ent = nt.OptionalHeader.AddressOfEntryPoint;
         if (rpm(hProc, base + ent, rb, 16)) {
-            wprintf(L"    entry 0x%llX bytes:", (unsigned long long)(base + ent));
-            for (int i = 0; i < 16; i++) wprintf(L" %02X", rb[i]);
-            wprintf(L"\n");
+            vlog(L"    entry 0x%llX bytes:", (unsigned long long)(base + ent));
+            for (int i = 0; i < 16; i++) vlog(L" %02X", rb[i]);
+            vlog(L"\n");
         } else {
-            wprintf(L"    entry rpm failed: %lu\n", GetLastError());
+            vlog(L"    entry rpm failed: %lu\n", GetLastError());
         }
     }
     // TLS callbacks (if any)
@@ -656,7 +683,7 @@ static bool hijack_call(HANDLE hProc, DWORD pid, uint64_t stubAddr, uint64_t ima
                 Sleep(500);
                 ok = true;
                 if (result_code) *result_code = 1;
-                if (g_verbose) wprintf(L"    hijack tid=%lu origRip=0x%llX fn=0x%llX\n", tid, (unsigned long long)origRip, (unsigned long long)fnAddr);
+                if (g_verbose) vlog(L"    hijack tid=%lu origRip=0x%llX fn=0x%llX\n", tid, (unsigned long long)origRip, (unsigned long long)fnAddr);
             } else {
                 logerr(L"SetThreadContext failed: %lu", GetLastError());
                 ResumeThread(th);
@@ -729,11 +756,11 @@ static bool inject_stomp(HANDLE hProc, DWORD pid, const std::vector<unsigned cha
         unsigned char rb[16] = {0};
         uint32_t ent = nt.OptionalHeader.AddressOfEntryPoint;
         if (rpm(hProc, dest + ent, rb, 16)) {
-            wprintf(L"    stomp entry 0x%llX bytes:", (unsigned long long)(dest + ent));
-            for (int i = 0; i < 16; i++) wprintf(L" %02X", rb[i]);
-            wprintf(L"\n");
+            vlog(L"    stomp entry 0x%llX bytes:", (unsigned long long)(dest + ent));
+            for (int i = 0; i < 16; i++) vlog(L" %02X", rb[i]);
+            vlog(L"\n");
         } else {
-            wprintf(L"    stomp entry rpm failed: %lu\n", GetLastError());
+            vlog(L"    stomp entry rpm failed: %lu\n", GetLastError());
         }
     }
     uint64_t stubAddr = dest + ((sizeOfImage + 0x0F) & ~0x0F);
@@ -752,7 +779,7 @@ static bool inject_stomp(HANDLE hProc, DWORD pid, const std::vector<unsigned cha
     if (tlsDir.VirtualAddress && tlsDir.VirtualAddress + sizeof(IMAGE_TLS_DIRECTORY64) <= img.size()) {
         IMAGE_TLS_DIRECTORY64 tls{};
         memcpy(&tls, img.data() + tlsDir.VirtualAddress, sizeof(tls));
-        if (g_verbose) wprintf(L"    stomp TLS callbacks addr=0x%llX\n", (unsigned long long)tls.AddressOfCallBacks);
+        if (g_verbose) vlog(L"    stomp TLS callbacks addr=0x%llX\n", (unsigned long long)tls.AddressOfCallBacks);
         if (tls.AddressOfCallBacks) {
             for (int idx = 0; idx < 8; idx++) {
                 uint64_t cb = 0;
@@ -802,18 +829,6 @@ static bool inject_classic(HANDLE hProc, DWORD pid, const std::wstring& dllPath)
     return true;
 }
 
-static void print_banner() {
-    wprintf(L"\n");
-    wprintf(L"   ACCIVING INJECTOR  v1.0\n");
-    wprintf(L"   methods: classic | manual [--erase-headers] | stomp [--stomp-module name]\n\n");
-}
-
-static void usage() {
-    print_banner();
-    wprintf(L"  acciving_injector.exe --pid <PID> --dll <path> --method classic|manual|stomp [--erase-headers] [--stomp-module version.dll]\n");
-    wprintf(L"  acciving_injector.exe --proc <name.exe> --dll <path> --method ...\n");
-    wprintf(L"  acciving_injector.exe            (interactive)\n");
-}
 
 static int do_inject(DWORD pid, const std::wstring& dllPath, const std::wstring& method, bool eraseHeaders, const std::wstring& stompModule) {
     if (!pid) {
@@ -854,63 +869,414 @@ static int do_inject(DWORD pid, const std::wstring& dllPath, const std::wstring&
     return ok ? 0 : 1;
 }
 
-static int interactive() {
-    print_banner();
-    wchar_t procBuf[256] = {0};
-    wchar_t dllBuf[1024] = {0};
-    wchar_t methodBuf[64] = {0};
-    wchar_t stompBuf[128] = {0};
-    wprintf(L"  process (pid or name.exe): ");
-    if (!fgetws(procBuf, 256, stdin)) return 1;
-    wprintf(L"  dll path: ");
-    if (!fgetws(dllBuf, 1024, stdin)) return 1;
-    wprintf(L"  method [1 classic, 2 manual, 3 stomp] (2): ");
-    if (!fgetws(methodBuf, 64, stdin)) return 1;
-    wprintf(L"  stomp module (version.dll): ");
-    if (!fgetws(stompBuf, 128, stdin)) return 1;
-    auto trim = [](std::wstring s) {
-        while (!s.empty() && (s.back() == L'\n' || s.back() == L'\r' || s.back() == L' ' || s.back() == L'\t')) s.pop_back();
-        while (!s.empty() && (s.front() == L' ' || s.front() == L'\t' || s.front() == L'"')) s.erase(s.begin());
-        if (!s.empty() && s.back() == L'"') s.pop_back();
-        return s;
-    };
-    std::wstring p = trim(procBuf), d = trim(dllBuf), mb = trim(methodBuf), sm = trim(stompBuf);
-    DWORD pid = 0;
-    if (!p.empty() && p.find_first_not_of(L"0123456789") == std::wstring::npos) pid = (DWORD)wcstoul(p.c_str(), NULL, 10);
-    else pid = find_pid_by_name(p);
-    std::wstring method = L"manual";
-    if (mb == L"1" || lower(mb).find(L"classic") != std::wstring::npos) method = L"classic";
-    else if (mb == L"3" || lower(mb).find(L"stomp") != std::wstring::npos) method = L"stomp";
-    if (sm.empty()) sm = L"version.dll";
-    int rc = do_inject(pid, d, method, false, sm);
-    wait_enter();
-    return rc;
+static void usage_text() {
+    log_append(L"ACCIVING INJECTOR v1.0 (x64)");
+    log_append(L"  acciving_injector.exe                     -> GUI menu");
+    log_append(L"  acciving_injector.exe --pid <PID> --dll <path> --method classic|manual|stomp [--erase-headers] [--verbose] [--stomp-module version.dll]");
+    log_append(L"  acciving_injector.exe --proc <name.exe> --dll <path> --method ...");
 }
 
-int wmain(int argc, wchar_t** argv) {
-    if (argc <= 1) return interactive();
+static int run_cli(const std::vector<std::wstring>& args) {
+    g_cli_stdout = true;
+    enable_debug_privilege();
     std::wstring procName, dllPath, method = L"manual", stompModule = L"version.dll";
     DWORD pid = 0;
     bool eraseHeaders = false;
-    for (int i = 1; i < argc; i++) {
-        std::wstring a = argv[i];
-        if (a == L"--help" || a == L"-h") { usage(); return 0; }
-        else if (a == L"--pid" && i + 1 < argc) pid = (DWORD)wcstoul(argv[++i], NULL, 10);
-        else if (a == L"--proc" && i + 1 < argc) procName = argv[++i];
-        else if (a == L"--dll" && i + 1 < argc) dllPath = argv[++i];
-        else if (a == L"--method" && i + 1 < argc) method = lower(argv[++i]);
-        else if (a == L"--stomp-module" && i + 1 < argc) stompModule = argv[++i];
+    for (size_t i = 0; i < args.size(); i++) {
+        const std::wstring& a = args[i];
+        if (a == L"--help" || a == L"-h") { usage_text(); return 0; }
+        else if (a == L"--pid" && i + 1 < args.size()) pid = (DWORD)wcstoul(args[++i].c_str(), NULL, 10);
+        else if (a == L"--proc" && i + 1 < args.size()) procName = args[++i];
+        else if (a == L"--dll" && i + 1 < args.size()) dllPath = args[++i];
+        else if (a == L"--method" && i + 1 < args.size()) method = lower(args[++i]);
+        else if (a == L"--stomp-module" && i + 1 < args.size()) stompModule = args[++i];
         else if (a == L"--erase-headers") eraseHeaders = true;
         else if (a == L"--verbose") g_verbose = true;
         else if (a == L"--direct") g_direct = true;
         else if (a == L"--nullbase") g_nullbase = true;
-        else { logerr(L"unknown arg: %ls", a.c_str()); usage(); return 2; }
+        else { logerr(L"unknown arg: %ls", a.c_str()); usage_text(); return 2; }
     }
     if (!pid && !procName.empty()) pid = find_pid_by_name(procName);
     if (!pid || dllPath.empty()) {
         logerr(L"need --pid/--proc and --dll");
-        usage();
+        usage_text();
         return 2;
     }
     return do_inject(pid, dllPath, method, eraseHeaders, stompModule);
+}
+
+/* ================================================================ GUI */
+
+#define IDC_PROC 101
+#define IDC_DLL 102
+#define IDC_METHOD 103
+#define IDC_STOMP 104
+#define IDC_ERASE 105
+#define IDC_VERBOSE 106
+#define IDC_INJECT 107
+#define IDC_REFRESH 108
+#define IDC_BROWSE 109
+#define IDC_LOG 110
+#define WM_APP_DONE (WM_APP + 1)
+
+static const COLORREF COL_BG = RGB(11, 11, 15);
+static const COLORREF COL_PANEL = RGB(17, 17, 24);
+static const COLORREF COL_TEXT = RGB(228, 228, 231);
+static const COLORREF COL_DIM = RGB(113, 113, 122);
+static const COLORREF COL_ACCENT = RGB(45, 212, 191);
+static const COLORREF COL_PURPLE = RGB(168, 85, 247);
+static const COLORREF COL_BORDER = RGB(55, 65, 81);
+
+static HWND g_hwnd = NULL;
+static HWND g_hProcCombo = NULL, g_hDllEdit = NULL, g_hMethodCombo = NULL, g_hStompEdit = NULL;
+static HWND g_hEraseChk = NULL, g_hVerboseChk = NULL, g_hInjectBtn = NULL, g_hLogEdit = NULL;
+static HFONT g_hFont = NULL, g_hMono = NULL;
+static HBRUSH g_hBgBrush = NULL, g_hPanelBrush = NULL;
+static bool g_erase = false, g_verboseChk = false, g_busy = false;
+static std::wstring g_lastStatus = L"ready";
+static DWORD g_jobResult = 1;
+
+struct GuiJob {
+    DWORD pid = 0;
+    std::wstring dll, method, stomp;
+    bool erase = false, verbose = false;
+} g_job;
+
+static COLORREF lerp_color(COLORREF a, COLORREF b, double t) {
+    int ar = GetRValue(a), ag = GetGValue(a), ab = GetBValue(a);
+    int br = GetRValue(b), bg = GetGValue(b), bb = GetBValue(b);
+    return RGB((int)(ar + (br - ar) * t), (int)(ag + (bg - ag) * t), (int)(ab + (bb - ab) * t));
+}
+
+static void refresh_processes() {
+    if (!g_hProcCombo) return;
+    SendMessageW(g_hProcCombo, CB_RESETCONTENT, 0, 0);
+    std::vector<std::pair<std::wstring, DWORD>> list;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                if (pe.th32ProcessID == 0) continue;
+                list.emplace_back(pe.szExeFile, pe.th32ProcessID);
+            } while (Process32NextW(snap, &pe));
+        }
+        CloseHandle(snap);
+    }
+    std::sort(list.begin(), list.end(), [](const std::pair<std::wstring, DWORD>& a, const std::pair<std::wstring, DWORD>& b) {
+        return lower(a.first) < lower(b.first);
+    });
+    for (auto& it : list) {
+        std::wstring item = std::to_wstring(it.second) + L"  " + it.first;
+        SendMessageW(g_hProcCombo, CB_ADDSTRING, 0, (LPARAM)item.c_str());
+    }
+    if (!list.empty()) SendMessageW(g_hProcCombo, CB_SETCURSEL, 0, 0);
+}
+
+static DWORD parse_process_input(HWND combo) {
+    wchar_t buf[512] = {0};
+    GetWindowTextW(combo, buf, 512);
+    std::wstring s = buf;
+    while (!s.empty() && (s.front() == L' ' || s.front() == L'\t')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t')) s.pop_back();
+    if (s.empty()) return 0;
+    size_t sp = s.find_first_of(L" \t");
+    std::wstring first = (sp == std::wstring::npos) ? s : s.substr(0, sp);
+    if (!first.empty() && first.find_first_not_of(L"0123456789") == std::wstring::npos) {
+        return (DWORD)wcstoul(first.c_str(), NULL, 10);
+    }
+    return find_pid_by_name(s);
+}
+
+static DWORD WINAPI inject_worker(LPVOID) {
+    g_verbose = g_job.verbose;
+    g_logText.clear();
+    int rc = do_inject(g_job.pid, g_job.dll, g_job.method, g_job.erase, g_job.stomp);
+    g_jobResult = (DWORD)rc;
+    PostMessageW(g_hwnd, WM_APP_DONE, (WPARAM)rc, 0);
+    return 0;
+}
+
+static void start_inject() {
+    if (g_busy) return;
+    DWORD pid = parse_process_input(g_hProcCombo);
+    wchar_t dllBuf[1024] = {0};
+    GetWindowTextW(g_hDllEdit, dllBuf, 1024);
+    wchar_t stompBuf[256] = {0};
+    GetWindowTextW(g_hStompEdit, stompBuf, 256);
+    if (!pid) {
+        SetWindowTextW(g_hLogEdit, L"[!] process not found — refresh the list, pick a process or type its PID");
+        g_lastStatus = L"process not found";
+        InvalidateRect(g_hwnd, NULL, FALSE);
+        return;
+    }
+    if (!dllBuf[0]) {
+        SetWindowTextW(g_hLogEdit, L"[!] DLL path is empty — press Browse...");
+        g_lastStatus = L"DLL path is empty";
+        InvalidateRect(g_hwnd, NULL, FALSE);
+        return;
+    }
+    int mi = (int)SendMessageW(g_hMethodCombo, CB_GETCURSEL, 0, 0);
+    std::wstring method = (mi == 0) ? L"classic" : (mi == 2 ? L"stomp" : L"manual");
+    g_job.pid = pid;
+    g_job.dll = dllBuf;
+    g_job.method = method;
+    g_job.erase = g_erase;
+    g_job.verbose = g_verboseChk;
+    g_job.stomp = stompBuf[0] ? stompBuf : L"version.dll";
+    g_logText.clear();
+    SetWindowTextW(g_hLogEdit, L"");
+    g_busy = true;
+    EnableWindow(g_hInjectBtn, FALSE);
+    g_lastStatus = L"injecting...";
+    InvalidateRect(g_hwnd, NULL, FALSE);
+    UpdateWindow(g_hwnd);
+    HANDLE th = CreateThread(NULL, 0, inject_worker, NULL, 0, NULL);
+    if (th) CloseHandle(th);
+    else {
+        g_busy = false;
+        EnableWindow(g_hInjectBtn, TRUE);
+    }
+}
+
+static void browse_dll() {
+    wchar_t file[MAX_PATH] = {0};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"DLL files (*.dll)\0*.dll\0All files (*.*)\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    ofn.lpstrTitle = L"Select payload DLL";
+    if (GetOpenFileNameW(&ofn)) SetWindowTextW(g_hDllEdit, file);
+}
+
+static void draw_gradient_text(HDC hdc, int x, int y, const wchar_t* text, int len, COLORREF c1, COLORREF c2) {
+    HGDIOBJ oldf = SelectObject(hdc, g_hFont);
+    for (int i = 0; i < len; i++) {
+        wchar_t ch[2] = { text[i], 0 };
+        SIZE sz{};
+        GetTextExtentPoint32W(hdc, ch, 1, &sz);
+        SetTextColor(hdc, lerp_color(c1, c2, len > 1 ? (double)i / (len - 1) : 0.0));
+        TextOutW(hdc, x, y, ch, 1);
+        x += sz.cx;
+    }
+    SelectObject(hdc, oldf);
+}
+
+static LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_CREATE: {
+        g_hwnd = hwnd;
+        g_hBgBrush = CreateSolidBrush(COL_BG);
+        g_hPanelBrush = CreateSolidBrush(COL_PANEL);
+        g_hFont = CreateFontW(-16, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        g_hMono = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+        HINSTANCE hi = (HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE);
+        auto mk = [&](const wchar_t* cls, const wchar_t* txt, DWORD style, DWORD ex, int x, int y, int w, int h, int id, HFONT font) -> HWND {
+            HWND c = CreateWindowExW(ex, cls, txt, WS_CHILD | WS_VISIBLE | style, x, y, w, h, hwnd, (HMENU)(INT_PTR)id, hi, NULL);
+            if (c && font) SendMessageW(c, WM_SETFONT, (WPARAM)font, TRUE);
+            return c;
+        };
+        g_hProcCombo = mk(L"COMBOBOX", L"", CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP, 0, 24, 104, 600, 260, IDC_PROC, g_hFont);
+        mk(L"BUTTON", L"Refresh", BS_OWNERDRAW | WS_TABSTOP, 0, 636, 102, 126, 30, IDC_REFRESH, g_hFont);
+        g_hDllEdit = mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 0, 24, 166, 600, 28, IDC_DLL, g_hFont);
+        mk(L"BUTTON", L"Browse...", BS_OWNERDRAW | WS_TABSTOP, 0, 636, 164, 126, 30, IDC_BROWSE, g_hFont);
+        g_hMethodCombo = mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, 24, 228, 220, 200, IDC_METHOD, g_hFont);
+        SendMessageW(g_hMethodCombo, CB_ADDSTRING, 0, (LPARAM)L"Classic (LoadLibraryW)");
+        SendMessageW(g_hMethodCombo, CB_ADDSTRING, 0, (LPARAM)L"Manual map (stealth)");
+        SendMessageW(g_hMethodCombo, CB_ADDSTRING, 0, (LPARAM)L"Module stomp + hijack");
+        SendMessageW(g_hMethodCombo, CB_SETCURSEL, 1, 0);
+        g_hStompEdit = mk(L"EDIT", L"dbghelp.dll", ES_AUTOHSCROLL | WS_TABSTOP, 0, 264, 228, 200, 28, IDC_STOMP, g_hFont);
+        g_hEraseChk = mk(L"BUTTON", L"Erase PE headers", BS_OWNERDRAW | WS_TABSTOP, 0, 24, 274, 190, 24, IDC_ERASE, g_hFont);
+        g_hVerboseChk = mk(L"BUTTON", L"Verbose log", BS_OWNERDRAW | WS_TABSTOP, 0, 234, 274, 150, 24, IDC_VERBOSE, g_hFont);
+        g_hInjectBtn = mk(L"BUTTON", L"INJECT", BS_OWNERDRAW | WS_TABSTOP, 0, 24, 310, 738, 44, IDC_INJECT, g_hFont);
+        g_hLogEdit = mk(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, WS_EX_CLIENTEDGE, 24, 368, 738, 156, IDC_LOG, g_hMono);
+        SetWindowTextW(g_hLogEdit, L"pick a process, payload DLL and method, then press INJECT");
+        refresh_processes();
+        return 0;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        FillRect(hdc, &rc, g_hBgBrush);
+        SetBkMode(hdc, TRANSPARENT);
+        // header title with gradient cyan -> purple
+        HGDIOBJ oldf = SelectObject(hdc, g_hFont);
+        const wchar_t* title = L"ACCIVING INJECTOR";
+        draw_gradient_text(hdc, 24, 18, title, (int)wcslen(title), COL_ACCENT, COL_PURPLE);
+        RECT sub = { 24, 46, rc.right - 24, 68 };
+        SetTextColor(hdc, COL_DIM);
+        HGDIOBJ oldf2 = SelectObject(hdc, g_hFont);
+        DrawTextW(hdc, L"x64 injector · classic / manual map / module stomp · white-friendly", -1, &sub, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, oldf2);
+        // gradient separator line
+        for (int x = 24; x < rc.right - 24; x++) {
+            double t = (double)(x - 24) / (double)(rc.right - 48);
+            HPEN pen = CreatePen(PS_SOLID, 1, lerp_color(COL_ACCENT, COL_PURPLE, t));
+            HGDIOBJ op = SelectObject(hdc, pen);
+            MoveToEx(hdc, x, 76, NULL);
+            LineTo(hdc, x, 76);
+            SelectObject(hdc, op);
+            DeleteObject(pen);
+        }
+        // labels
+        SetTextColor(hdc, COL_DIM);
+        HGDIOBJ lf = SelectObject(hdc, g_hFont);
+        struct { const wchar_t* t; int x, y; } labels[] = {
+            { L"PROCESS", 24, 86 }, { L"PAYLOAD DLL", 24, 146 },
+            { L"METHOD", 24, 206 }, { L"STOMP MODULE (must be >= payload image)", 264, 206 },
+        };
+        for (auto& lb : labels) {
+            RECT r = { lb.x, lb.y, rc.right, lb.y + 20 };
+            DrawTextW(hdc, lb.t, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        }
+        // status footer
+        RECT st = { 24, rc.bottom - 32, rc.right - 24, rc.bottom - 10 };
+        SetTextColor(hdc, g_busy ? COL_ACCENT : (g_jobResult == 0 ? RGB(74, 222, 128) : COL_DIM));
+        DrawTextW(hdc, g_lastStatus.c_str(), -1, &st, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, lf);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORLISTBOX: {
+        HDC hdc = (HDC)wp;
+        SetTextColor(hdc, COL_TEXT);
+        SetBkColor(hdc, COL_PANEL);
+        return (LRESULT)g_hPanelBrush;
+    }
+    case WM_DRAWITEM: {
+        LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lp;
+        if (dis->CtlType != ODT_BUTTON) break;
+        HDC hdc = dis->hDC;
+        RECT r = dis->rcItem;
+        int id = (int)dis->CtlID;
+        bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+        wchar_t txt[128] = {0};
+        GetWindowTextW(dis->hwndItem, txt, 128);
+        if (id == IDC_ERASE || id == IDC_VERBOSE) {
+            bool on = (id == IDC_ERASE) ? g_erase : g_verboseChk;
+            FillRect(hdc, &r, g_hBgBrush);
+            RECT box = { r.left, r.top + 4, r.left + 16, r.top + 20 };
+            HBRUSH br = CreateSolidBrush(on ? COL_ACCENT : COL_PANEL);
+            FillRect(hdc, &box, br);
+            DeleteObject(br);
+            HPEN pen = CreatePen(PS_SOLID, 1, COL_ACCENT);
+            HGDIOBJ op = SelectObject(hdc, pen);
+            HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, box.left, box.top, box.right, box.bottom);
+            SelectObject(hdc, ob);
+            if (on) {
+                HPEN cp = CreatePen(PS_SOLID, 2, COL_BG);
+                HGDIOBJ oc = SelectObject(hdc, cp);
+                MoveToEx(hdc, box.left + 4, box.top + 8, NULL);
+                LineTo(hdc, box.left + 7, box.top + 11);
+                LineTo(hdc, box.left + 12, box.top + 5);
+                SelectObject(hdc, oc);
+                DeleteObject(cp);
+            }
+            SelectObject(hdc, op);
+            DeleteObject(pen);
+            RECT tr = r;
+            tr.left += 24;
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, COL_TEXT);
+            HGDIOBJ of = SelectObject(hdc, g_hFont);
+            DrawTextW(hdc, txt, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(hdc, of);
+            return TRUE;
+        }
+        COLORREF bg = (id == IDC_INJECT) ? (g_busy ? RGB(30, 80, 76) : COL_ACCENT) : (pressed ? RGB(38, 38, 52) : COL_PANEL);
+        COLORREF fg = (id == IDC_INJECT) ? COL_BG : COL_TEXT;
+        HBRUSH br = CreateSolidBrush(bg);
+        FillRect(hdc, &r, br);
+        DeleteObject(br);
+        HPEN pen = CreatePen(PS_SOLID, 1, (id == IDC_INJECT) ? COL_ACCENT : COL_BORDER);
+        HGDIOBJ op = SelectObject(hdc, pen);
+        HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        Rectangle(hdc, r.left, r.top, r.right, r.bottom);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(pen);
+        if (id == IDC_INJECT && g_busy) lstrcpynW(txt, L"INJECTING...", 128);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, fg);
+        HGDIOBJ of = SelectObject(hdc, id == IDC_INJECT ? g_hFont : g_hFont);
+        DrawTextW(hdc, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, of);
+        return TRUE;
+    }
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id == IDC_REFRESH) refresh_processes();
+        else if (id == IDC_BROWSE) browse_dll();
+        else if (id == IDC_ERASE) { g_erase = !g_erase; InvalidateRect(hwnd, NULL, FALSE); }
+        else if (id == IDC_VERBOSE) { g_verboseChk = !g_verboseChk; InvalidateRect(hwnd, NULL, FALSE); }
+        else if (id == IDC_INJECT) start_inject();
+        return 0;
+    }
+    case WM_APP_DONE: {
+        g_busy = false;
+        EnableWindow(g_hInjectBtn, TRUE);
+        g_jobResult = (DWORD)wp;
+        SetWindowTextW(g_hLogEdit, g_logText.c_str());
+        SendMessageW(g_hLogEdit, EM_SETSEL, 0, -1);
+        SendMessageW(g_hLogEdit, EM_SETSEL, -1, -1);
+        g_lastStatus = (wp == 0) ? L"injection finished: OK" : L"injection finished: FAILED";
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wp == 1) { DestroyWindow(hwnd); return 0; }
+        break;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static int run_gui(HINSTANCE hInst, int nShow) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = GuiWndProc;
+    wc.hInstance = hInst;
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.lpszClassName = L"AccivingInjectorWnd";
+    wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+    RegisterClassW(&wc);
+    DWORD style = WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX & ~WS_THICKFRAME;
+    RECT rc = { 0, 0, 786, 566 };
+    AdjustWindowRect(&rc, style, FALSE);
+    HWND hwnd = CreateWindowExW(0, L"AccivingInjectorWnd", L"Acciving Injector v1.0", style,
+                                CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
+                                NULL, NULL, hInst, NULL);
+    if (!hwnd) return 1;
+    ShowWindow(hwnd, nShow);
+    UpdateWindow(hwnd);
+    wchar_t smoke[8] = {0};
+    if (GetEnvironmentVariableW(L"ACCIVING_INJECTOR_GUI_SMOKE", smoke, 8) > 0) SetTimer(hwnd, 1, 500, NULL);
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nShow) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::vector<std::wstring> args;
+    if (argv) {
+        for (int i = 1; i < argc; i++) args.push_back(argv[i]);
+        LocalFree(argv);
+    }
+    if (!args.empty()) return run_cli(args);
+    return run_gui(hInst, nShow);
 }
