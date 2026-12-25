@@ -16,7 +16,7 @@ call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul
 if errorlevel 1 exit /b 1
 if not exist "..\dist" mkdir "..\dist"
 
-cl /nologo /O2 /EHsc /MT /std:c++17 /DUNICODE /D_UNICODE /Fo:"acciving_injector.obj" acciving_injector.cpp /Fe:"..\dist\acciving_injector.exe" advapi32.lib
+cl /nologo /O2 /EHsc /MT /std:c++17 /DUNICODE /D_UNICODE /Fo:"acciving_injector.obj" acciving_injector.cpp /Fe:"..\dist\acciving_injector.exe" /link /SUBSYSTEM:WINDOWS advapi32.lib user32.lib gdi32.lib comdlg32.lib shell32.lib
 if errorlevel 1 exit /b 1
 
 cl /nologo /O2 /MT /LD test_payload.c /Fe:"..\dist\test_payload.dll"
