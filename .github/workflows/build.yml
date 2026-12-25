@@ -56,7 +56,7 @@ jobs:
             @{ name = "classic"; dll = $dll; extra = @(); marker = $true },
             @{ name = "manual"; dll = $dll; extra = @(); marker = $true },
             @{ name = "manual_erase"; dll = $dll; extra = @("--erase-headers"); marker = $true },
-            @{ name = "stomp"; dll = $dll; extra = @("--stomp-module", "version.dll"); marker = $true }
+            @{ name = "stomp"; dll = $dll; extra = @("--stomp-module", "dbghelp.dll"); marker = $true }
           )
           foreach ($t in $tests) {
             if (Test-Path $marker) { Remove-Item $marker -Force }
