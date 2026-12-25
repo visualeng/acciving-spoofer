@@ -1367,20 +1367,20 @@ static void open_picker() {
     }
     RECT pr;
     GetWindowRect(g_hwnd, &pr);
-    int w = 436, h = 412;
+    int w = 436, hh = 412;
     int x = pr.left + ((pr.right - pr.left) - w) / 2;
-    int y = pr.top + ((pr.bottom - pr.top) - h) / 2;
-    RECT rc = { 0, 0, w, h };
+    int y = pr.top + ((pr.bottom - pr.top) - hh) / 2;
+    RECT rc = { 0, 0, w, hh };
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     AdjustWindowRect(&rc, style, FALSE);
-    HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME, L"AccivingPickerWnd", L"Select Process", style,
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"AccivingPickerWnd", L"Select Process", style,
                              x, y, rc.right - rc.left, rc.bottom - rc.top, g_hwnd, NULL, hi, NULL);
-    if (!h) return;
+    if (!dlg) return;
     g_pickerOpen = true;
     EnableWindow(g_hwnd, FALSE);
-    ShowWindow(h, SW_SHOW);
-    UpdateWindow(h);
-    SetForegroundWindow(h);
+    ShowWindow(dlg, SW_SHOW);
+    UpdateWindow(dlg);
+    SetForegroundWindow(dlg);
 }
 
 /* -------- settings window -------- */
@@ -1499,19 +1499,19 @@ static void open_settings() {
     }
     RECT pr;
     GetWindowRect(g_hwnd, &pr);
-    int w = 444, h = 276;
+    int w = 444, hh = 276;
     int x = pr.left + ((pr.right - pr.left) - w) / 2;
-    int y = pr.top + ((pr.bottom - pr.top) - h) / 2;
-    RECT rc = { 0, 0, w, h };
+    int y = pr.top + ((pr.bottom - pr.top) - hh) / 2;
+    RECT rc = { 0, 0, w, hh };
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     AdjustWindowRect(&rc, style, FALSE);
-    HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME, L"AccivingSettingsWnd", L"Settings", style,
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"AccivingSettingsWnd", L"Settings", style,
                              x, y, rc.right - rc.left, rc.bottom - rc.top, g_hwnd, NULL, hi, NULL);
-    if (!h) return;
+    if (!dlg) return;
     EnableWindow(g_hwnd, FALSE);
-    ShowWindow(h, SW_SHOW);
-    UpdateWindow(h);
-    SetForegroundWindow(h);
+    ShowWindow(dlg, SW_SHOW);
+    UpdateWindow(dlg);
+    SetForegroundWindow(dlg);
 }
 
 static void show_about() {
