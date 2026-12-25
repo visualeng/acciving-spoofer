@@ -34,6 +34,8 @@ typedef struct _ACC_FREE {
     SIZE_T Size;
 } ACC_FREE;
 
+static bool g_verbose = false;
+
 static void logi(const wchar_t* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -397,6 +399,11 @@ static bool resolve_imports(std::vector<unsigned char>& img, HANDLE hProc, DWORD
                 logerr(L"failed to resolve import in %ls", wname.c_str());
                 return false;
             }
+            if (g_verbose) {
+                wprintf(L"    import %ls!%hs -> 0x%llX\n", wname.c_str(),
+                        (thunk & IMAGE_ORDINAL_FLAG64) ? "#ord" : (const char*)(img.data() + (thunk & 0x7FFFFFFF) + 2),
+                        (unsigned long long)target);
+            }
             memcpy(img.data() + ft + i * 8, &target, 8);
         }
         off += sizeof(IMAGE_IMPORT_DESCRIPTOR);
@@ -455,6 +462,11 @@ static bool inject_manual(HANDLE hProc, DWORD pid, const std::vector<unsigned ch
     if (!base) {
         logerr(L"VirtualAllocEx failed: %lu", GetLastError());
         return false;
+    }
+    if (g_verbose) {
+        wprintf(L"    manual map: pref=0x%llX base=0x%llX size=0x%X entry=0x%X\n",
+                (unsigned long long)prefBase, (unsigned long long)base, sizeOfImage,
+                nt.OptionalHeader.AddressOfEntryPoint);
     }
     int64_t delta = (int64_t)(base - prefBase);
     if (!apply_relocations(img, delta)) {
@@ -736,6 +748,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--method" && i + 1 < argc) method = lower(argv[++i]);
         else if (a == L"--stomp-module" && i + 1 < argc) stompModule = argv[++i];
         else if (a == L"--erase-headers") eraseHeaders = true;
+        else if (a == L"--verbose") g_verbose = true;
         else { logerr(L"unknown arg: %ls", a.c_str()); usage(); return 2; }
     }
     if (!pid && !procName.empty()) pid = find_pid_by_name(procName);
